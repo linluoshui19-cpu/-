@@ -1,0 +1,32 @@
+name: Import site
+
+"on":
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download site files and commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          base='https://hanyu-danci-d6gyhj9enc6a4bd3e-1560526818.tcloudbaseapp.com'
+          curl -fL --retry 3 "$base/index.html" -o index.html
+          curl -fL --retry 3 "$base/update.html" -o update.html
+          curl -fL --retry 3 "$base/version.json" -o version.json
+          curl -fL --retry 3 "$base/%E6%B4%9B%E6%B0%B4%E9%9F%A9%E8%AF%AD.apk" -o '洛水韩语.apk'
+          curl -fL --retry 3 "$base/logo-anime-v4.png" -o logo-anime-v4.png
+          for f in index.html update.html version.json '洛水韩语.apk' logo-anime-v4.png; do test -s "$f"; done
+          ls -lh index.html update.html version.json '洛水韩语.apk' logo-anime-v4.png
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git rm .github/workflows/import-site.yml
+          git add index.html update.html version.json '洛水韩语.apk' logo-anime-v4.png
+          git commit -m 'Upload website files from Tencent Cloud'
+          git push origin HEAD:main
