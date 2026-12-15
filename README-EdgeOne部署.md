@@ -32,19 +32,24 @@
 index.html                        页面壳
 assets/…                          样式/程序/词库/发音/音乐/图片（每文件 <2MiB，不含 edgeone/ 子目录）
 cloud-functions/api/community.js  账号/评论 API -> /api/community（Node 云函数 + Blob SDK）
+cloud-functions/api/download.js   APK 下载 -> /api/download（Blob 分片流式拼回）
 package.json                      依赖 @edgeone/pages-blob（部署时自动安装）
-version.json                      v1.22（versionCode 24）
-update.html                       更新下载页
+version.json                      v1.22（versionCode 24），apkUrl 指 /api/download
+update.html                       更新下载页，下载按钮直连 /api/download
+upload-apk.mjs                    APK 分片上传脚本（本机跑，不参与部署运行）
 README-EdgeOne部署.md             本文件
 ```
 
 注意：Blob SDK 是 Node.js 包，函数必须放 `cloud-functions/`，
 不要放 `edge-functions/`；根目录必须有 `package.json`。
-APK（44MiB）超过 EdgeOne 单文件 25MiB 上限，不进 zip；
-version.json / update.html 里的 APK 下载已改指新域名
-`https://hanyu.qcxz.cn/洛水韩语.apk`，发布前须确认新域名下
-真有这个 APK 文件（或另行托管后同步改 apkUrl），否则下载
-按钮会 404。
+APK（约 46MB）超过 EdgeOne 单文件 25MiB 上限，不进 zip、
+不进 GitHub 仓库；改成切成 2MiB 一片存进 Blob（命名空间
+`hanyu-download`），`download.js` 在
+`https://hanyu.qcxz.cn/api/download` 逐片流式拼回，
+version.json 的 `apkUrl` 与 update.html 下载按钮都指它，
+用户在本域名点击直接下载，不跳 GitHub。部署后必须按下一节
+把 APK 分片上传一次，下载才有文件（没上传时 /api/download
+回 404 提示「APK 还没上传」）。
 
 ## 部署步骤
 
@@ -58,6 +63,42 @@ version.json / update.html 里的 APK 下载已改指新域名
    搬站公告，补偿卡显示「已到账 +500」；退出重登不再发，
    公告卡显示「已经领过了」。
 4. 评论区能发评论；新注册账号 UID 顺延，且同样能领一次补偿。
+5. 按下一节上传 APK 分片，打开 `https://hanyu.qcxz.cn/update.html`
+   点「下载安卓版 APK」，应在本域名直接下载 `洛水韩语.apk`，
+   不跳 GitHub；下完核对大小/sha256 与本地 APK 一致。
+
+## APK 分片上传（每次发新版 APK 都要跑一次）
+
+原理：`upload-apk.mjs` 把 APK 切成 2MiB 一片（46MB 约 23 片），
+逐片 POST 到 `/api/download` 存进 Blob（base64 文本，键
+`apk_chunk_00000`…），最后 `finalize` 逐片核对长度后写清单
+`apk_meta`；下载时云函数按清单逐片读出流式返回，支持
+Range 断点续传。上传接口用密钥保护，别人传不了、改不了。
+
+1. **设密钥**：EdgeOne Makers 项目环境变量加
+   `DOWNLOAD_UPLOAD_SECRET`，值设一串长随机字符串
+   （没设时服务端回退用 `MIGRATION_SECRET`；两个都没有则
+   上传禁用）。改完环境变量要重新部署一次才生效。
+2. **先部署整站**（含新的 `cloud-functions/api/download.js`），
+   浏览器打开 `https://hanyu.qcxz.cn/api/download?meta=1`，
+   没上传过时应看到 `{"ok":true,"uploaded":false,...}`。
+3. **本机跑上传脚本**（Node 18+，无依赖；APK 路径换成实际的）：
+
+   ```bash
+   DOWNLOAD_UPLOAD_SECRET=你的密钥 node upload-apk.mjs 洛水韩语.apk \
+     --version-name 1.22 --version-code 24
+   ```
+
+   每片失败自动重试 3 次；中途断了重跑即可（同序号分片覆盖）。
+   脚本最后会打印线上 `?meta=1` 状态并核对 sha256，对不上会报错。
+4. **验证下载**：`https://hanyu.qcxz.cn/api/download?meta=1`
+   应显示 `uploaded:true`、片数齐全、sha256 与本地一致；
+   再从 update.html 点下载，文件名为 `洛水韩语.apk`，
+   能正常覆盖安装即完成。
+5. 发下一版时重复第 3 步传新 APK（分片和清单整套覆盖），
+   并同步改 version.json 的版本号；旧分片若比新版多，
+   多余片不会被读到，不影响下载（想清干净可带密钥 POST
+   `{"action":"clear"}` 后重传）。
 
 ## 种数据与旧数据导入（已完成，留作记录）
 
@@ -94,6 +135,22 @@ meta_main.seedVersion 标记）：`meta_main` 计数 + 站长占位
 失败回 `{ok:false,error:"中文提示",code:"…"}`，前端如实显示，
 不再回退旧云端。
 
+## 下载接口（/api/download）
+
+| 请求 | 说明 | 需要密钥 |
+|---|---|---|
+| GET /api/download | 流式下载 APK（Range/ETag/HEAD 支持） | 否 |
+| GET /api/download?meta=1 | 已上传 APK 的版本/大小/片数/sha256 | 否 |
+| POST {action:"uploadChunk",index,data} | 上传一片（base64，原始 ≤4MiB） | 是 |
+| POST {action:"finalize",…清单} | 核对全部分片后写清单，下载随即生效 | 是 |
+| POST {action:"clear"} | 清掉分片与清单 | 是 |
+
+密钥放请求头 `x-upload-secret` 或 JSON 字段 `secret`，
+与环境变量 `DOWNLOAD_UPLOAD_SECRET`（或回退的
+`MIGRATION_SECRET`）一致才放行。分片存 Blob 命名空间
+`hanyu-download`（键 `apk_meta` + `apk_chunk_NNNNN`），
+与账号评论的 `hanyu-community` 分开。
+
 ## Blob 数据键（命名空间 hanyu-community）
 
 `acct_<ID>` 账号（含哈希与 moveReward500 标记，不对外）·
@@ -107,7 +164,8 @@ meta_main.seedVersion 标记）：`meta_main` 计数 + 站长占位
 
 - 本目录（assets/edgeone/）是部署文件的源码存档；打包整站 zip 时
   `cloud-functions/`、`package.json`、`version.json`、`update.html`、
-  本 README 放到 zip 根目录，`assets/` 里不要再带 edgeone 子目录。
-- 改 API 时先改这里的 community.js，再重新打包 zip。
+  `upload-apk.mjs`、本 README 放到 zip 根目录，`assets/` 里不要
+  再带 edgeone 子目录。APK 本体永远不进 zip，走分片上传。
+- 改 API 时先改这里的 community.js / download.js，再重新打包 zip。
 - 前端 assets/app.js 里 EDGE_API_ORIGIN = https://hanyu.qcxz.cn，
   安卓壳/离线文件靠它直连新站；域名变更时同步改。

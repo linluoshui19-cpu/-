@@ -13,7 +13,9 @@
      离线可用。账号/评论只走新站同域 /api/community（EdgeOne 云函数
      +Blob，免审批免绑定，源码在 assets/edgeone/cloud-functions/api/
      community.js，打包整站 zip 时放到根目录 cloud-functions/api/ 并带
-     package.json）；v1.22 起去掉旧 CloudBase SDK 与回退。
+     package.json）；v1.22 起去掉旧 CloudBase SDK 与回退。APK 超单文件
+     上限，分片存 Blob 经同目录 download.js 在 /api/download 本域名
+     直下，version.json 的 apkUrl 指它（上传见 assets/edgeone/README）。
      加载顺序不能换：原生桥 → 样式 → 封面 → 词库数据 → 主程序。 -->
 <script src="assets/native-bridge.js"></script>
 <!-- PWA / iPhone 添加到主屏幕：全屏、한 图标、启动图 -->
