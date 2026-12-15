@@ -4,7 +4,7 @@
    Service-Worker-Allowed: / 头）；若把整个站点自托管，把本文件移到
    站点根目录并把注册路径改成 sw.js，即可获得完整离线能力。
    注册失败时页面还会用 Cache API 预缓存同一批文件兜底。 */
-var CACHE = "hanyu-pwa-v5";
+var CACHE = "hanyu-pwa-v6";
 var PRECACHE = [
   "../index.html",
   "app.css",
@@ -103,6 +103,8 @@ self.addEventListener("fetch", function (e) {
   if (req.method !== "GET") return;
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  /* 账号/评论 API（/api/community）永远走网络，不进缓存 */
+  if (url.pathname.indexOf("/api/") >= 0) return;
   if (req.mode === "navigate") {
     /* 页面：先网络拿新版，断网时回缓存的 index */
     e.respondWith(

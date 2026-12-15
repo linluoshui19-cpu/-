@@ -27,11 +27,11 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
 <a class="btn btn2" href="./">iPhone 打开网页版</a>
 <div class="tip">安卓：点上面按钮下载，下载完点开安装，覆盖旧版即可，学习进度不会丢。<br>iPhone：点「打开网页版」，在 Safari 里分享 → 添加到主屏幕。</div>
 <script>
-fetch('version.json?t='+Date.now()).then(r=>r.json()).then(j=>{
+fetch('version.json?t='+Date.now()).then(function(r){return r.json();}).then(function(j){
 document.getElementById('ver').textContent='最新版本 v'+j.versionName;
 document.getElementById('notes').textContent=j.notes||'';
 if(j.apkUrl)document.getElementById('dl').href=j.apkUrl;
-}).catch(()=>{document.getElementById('ver').textContent='最新版本';});
+}).catch(function(){document.getElementById('ver').textContent='最新版本';});
 </script>
 </body>
 </html>

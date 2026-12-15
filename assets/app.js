@@ -2782,6 +2782,7 @@ function settings() { return DB.settings; }
 var WEB_VERSION = "1.21";
 /* 本次更新说明（v1.21）：随 WEB_VERSION 一起改，逐条写用户能感知的变化 */
 var UPDATE_NOTICE_ITEMS = [
+  "网站和账号评论搬到新服务器（EdgeOne，域名 hanyu.mnchen.cn）：登录 ID、密码、UID、头像、昵称和评论都不变，原账号直接登录就行；学习进度还在本机，不受影响。过渡期旧云端作回退，新站连不上时会自动切回去，不会把你挡在门外。",
   "新增个人主页：点首页左上角自己的头像就能进去，换头像还在主页里；主页能看到今天学了多久、连续坚持多少天、最近 7 天每天的学习时长和词数，还有荣誉展板，显示加入本站多少天和已拿到的荣誉。",
   "新增昵称：以前的账号 ID 只用来登录，个人主页里可以另外起昵称，首页和评论区显示昵称。第一次设置昵称不算次数，之后最近 7 天最多改 2 次，主页里会显示还能改几次。",
   "修复默写、听写判题误判：군인（军人）、국적（国籍）这类明明拼对却被判「拼写不对」的问题排查了——判题以前只做裸字符串比较，系统韩语键盘送进来的分解式或字母式韩文、还没确认完的最后一个音节，都会被误判。现在默写和听写统一先把答案归一化再判：分解式自动组合成音节、字母序列按组字规则拼好，空格、标点和英文大小写（如 COEX몰）不算拼写差别；交卷时也以输入框里实际写的内容为准，不再少算最后一个音节。",
@@ -2907,8 +2908,13 @@ function closeUpdateNotice() {
   catch (e) { /* 存不了就靠上面的本次打开内记录 */ }
   render();
 }
-var UPDATE_VERSION_URL = "https://hanyu-danci-d6gyhj9enc6a4bd3e-1560526818.tcloudbaseapp.com/version.json";
-var UPDATE_PAGE_URL = "https://hanyu-danci-d6gyhj9enc6a4bd3e-1560526818.tcloudbaseapp.com/update.html";
+/* v1.21 起整站搬到 EdgeOne + hanyu.mnchen.cn；旧 CloudBase 地址
+   过渡期作回退（新域名还没生效时检查更新照样能查到）。 */
+var UPDATE_VERSION_URLS = [
+  "https://hanyu.mnchen.cn/version.json",
+  "https://hanyu-danci-d6gyhj9enc6a4bd3e-1560526818.tcloudbaseapp.com/version.json"
+];
+var UPDATE_PAGE_URL = "https://hanyu.mnchen.cn/update.html";
 function parseVersion(v) {
   var m = String(v == null ? "" : v).match(/\d+(?:\.\d+)*/);
   return m ? m[0].split(".").map(Number) : null;
@@ -3091,12 +3097,19 @@ function checkForUpdate() {
   notice("正在检查更新…");
   var ctrl = (typeof AbortController === "function") ? new AbortController() : null;
   var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 10000) : null;
-  fetch(UPDATE_VERSION_URL + "?t=" + Date.now(),
-    ctrl ? { cache: "no-store", signal: ctrl.signal } : { cache: "no-store" })
-    .then(function (r) {
-      if (!r.ok) throw new Error("http " + r.status);
-      return r.json();
-    })
+  var fetchVersion = function (idx) {
+    return fetch(UPDATE_VERSION_URLS[idx] + "?t=" + Date.now(),
+      ctrl ? { cache: "no-store", signal: ctrl.signal } : { cache: "no-store" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("http " + r.status);
+        return r.json();
+      })
+      .catch(function (e) {
+        if (idx + 1 < UPDATE_VERSION_URLS.length) return fetchVersion(idx + 1);
+        throw e;
+      });
+  };
+  fetchVersion(0)
     .then(function (data) {
       if (timer) clearTimeout(timer);
       var v = latestVersionFromData(data);
@@ -4132,15 +4145,22 @@ function settingsHTML() {
   return html;
 }
 
-/* ---------- 账号 / 评论区（腾讯云 CloudBase） ----------
-   注册/登录只填 ID + 密码，不用邮箱。密码校验在云函数 community
-   服务端做，前端不存、不读任何密码哈希：SDK 先匿名登录，再
-   callFunction 调 community（register/login 返回 token，
-   postComment/likeComment/deleteComment 带 username + token）。register/login 还返回 uid（如 "002"，001 保留给站长），postComment 的评论带 uid；客户端保存 uid 并在账号区、评论区显示，无 uid 的旧评论不显示。
-   token 存本机 localStorage，退出登录清除。评论列表直读 comments
-   集合（所有人可读），前端绝不直写 comments。安卓 / iPhone / 网页
-   共用同一套账号。SDK 按需懒加载：不进账号/评论页、不登录，
-   学习功能完全不受影响，离线也能学。
+/* ---------- 账号 / 评论区（EdgeOne 同域 API，旧 CloudBase 过渡回退） ----------
+   v1.21 起账号、评论全搬 EdgeOne Makers 边缘函数 + KV：
+   前端先 POST 同域 /api/community（安卓壳 / 离线文件没有同域时
+   直连 https://hanyu.mnchen.cn/api/community），action 与旧
+   CloudBase 云函数 community 完全一致（register/login 返回
+   token + uid，001 保留给站长；postComment/likeComment/
+   deleteComment/setAvatar/setNickname/adminUsers 等带
+   username + token）。EdgeOne 连不上、KV 还没绑定、或账号还没
+   迁过去（登录回 user_not_found / 旧登录态 token 不认）时，
+   自动回退旧 CloudBase 云函数，过渡期两边都能用；业务错误
+   （ID 已注册、密码不对、昵称改满次数）不回退，避免两边打架。
+   评论列表两边合并去重显示，迁完后旧边自然为空。
+   注册/登录只填 ID + 密码，不用邮箱。密码校验全在服务端，
+   前端不存、不读任何密码哈希。token 存本机 localStorage，
+   退出登录清除。安卓 / iPhone / 网页共用同一套账号。
+   不进账号/评论页、不登录，学习功能完全不受影响，离线也能学。
    加载或联网失败时如实报错，不假装成功。 */
 var CLOUD_ENV = "hanyu-danci-d6gyhj9enc6a4bd3e";
 /* SDK 3.11.3 已内嵌在本页面里（见主脚本前那段 cloudbase.full.js，
@@ -4768,16 +4788,18 @@ function serverErrorText(raw, ctx) {
 }
 function isAuthExpired(e) {
   return !!(e && e.community &&
-    /token|unauthor|not logged|login required|登录已过期|未登录|重新登录/i.test(String(e.message || "")));
+    (e.code === "token_invalid" ||
+     /token|unauthor|not logged|login required|登录已过期|未登录|重新登录/i.test(String(e.message || ""))));
 }
 function expireSession() {
   AUTH.status = "out"; AUTH.username = ""; AUTH.token = ""; AUTH.uid = ""; AUTH.avatar = ""; AUTH.nickname = ""; AUTH.joinedAt = 0;
   saveAccountSession("", "");
   UI.replyTo = null;
 }
-/* 调 community 云函数：先匿名登录（ensureCloudDb 内），再 callFunction。
+/* 调旧 CloudBase community 云函数（过渡回退）：先匿名登录
+   （ensureCloudDb 内），再 callFunction。
    返回 { ok, username, token, error, ... }，ok=false 时抛错如实提示 */
-function callCommunityOnce(data) {
+function callCloudBaseOnce(data) {
   return ensureCloudDb().then(function (ctx) {
     return withCloudTimeout(
       ctx.app.callFunction({ name: "community", data: data }), 15000, "call");
@@ -4797,14 +4819,113 @@ function callCommunityOnce(data) {
     throw cloudStageError((e && e.cloudStage) || "call", e);
   });
 }
-function callCommunity(data) {
-  return callCommunityOnce(data).catch(function (e) {
+function callCloudBase(data) {
+  return callCloudBaseOnce(data).catch(function (e) {
     /* 业务错误（ID 已注册、密码不对）不重试；网络类失败自动再试一次。
        注册若第一次其实已成功只是回包丢了，第二次会提示 ID 已注册，
        直接登录即可，不会把账号弄坏。 */
     if (e && e.community) throw e;
     return new Promise(function (r) { setTimeout(r, 900); })
-      .then(function () { return callCommunityOnce(data); });
+      .then(function () { return callCloudBaseOnce(data); });
+  });
+}
+
+/* ---------- EdgeOne 同域 community API（v1.21 主路径） ----------
+   网页版走同域 api/community（部署在 hanyu.mnchen.cn 时即
+   /api/community）；安卓壳 file:// / 离线单文件没有同域，
+   直连新域名。两个地址都试过还不行，才回退旧 CloudBase。 */
+var EDGE_API_ORIGIN = "https://hanyu.mnchen.cn";
+function edgeApiUrls() {
+  var urls = [];
+  if (/^https?:$/.test(window.location.protocol)) {
+    try { urls.push(new URL("api/community", window.location.href).toString()); }
+    catch (e) { /* 解析不了就只试新域名 */ }
+  }
+  var direct = EDGE_API_ORIGIN + "/api/community";
+  if (urls.indexOf(direct) < 0) urls.push(direct);
+  return urls;
+}
+function callEdgeOnce(url, data) {
+  var ctrl = (typeof AbortController === "function") ? new AbortController() : null;
+  var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 12000) : null;
+  function done() { if (timer) clearTimeout(timer); }
+  return fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+    cache: "no-store",
+    signal: ctrl ? ctrl.signal : undefined
+  }).then(function (r) {
+    done();
+    return r.text().then(function (text) {
+      var res = null;
+      try { res = JSON.parse(text); } catch (e) { /* 非 JSON = 不是我们的接口 */ }
+      if (!res || typeof res !== "object") {
+        var err = new Error("edge-unavailable");
+        err.edgeUnavailable = true; err.cloudStage = "edge"; err.code = "http-" + r.status;
+        throw err;
+      }
+      if (res.ok === false) {
+        var biz = new Error(res.error || res.message || "community-failed");
+        biz.community = true; biz.edge = true;
+        biz.code = res.code || "";
+        biz.cloudStage = "edge";
+        /* KV 没绑定 / 服务端故障：当作新站不可用，走回退 */
+        if (r.status >= 500 || biz.code === "kv_not_bound" ||
+            biz.code === "server_error") biz.edgeUnavailable = true;
+        throw biz;
+      }
+      return res;
+    });
+  }, function (e) {
+    done();
+    var err = new Error((e && e.message) || "edge-network");
+    err.edgeUnavailable = true; err.cloudStage = "edge";
+    throw err;
+  });
+}
+function callEdge(data) {
+  if (typeof fetch !== "function") {
+    var err = new Error("edge-unavailable");
+    err.edgeUnavailable = true; err.cloudStage = "edge";
+    return Promise.reject(err);
+  }
+  var urls = edgeApiUrls();
+  var attempt = function (idx) {
+    return callEdgeOnce(urls[idx], data).catch(function (e) {
+      /* 业务错误（密码不对等）说明新站是通的，不再试下一个地址 */
+      if (e && e.community && !e.edgeUnavailable) throw e;
+      if (idx + 1 < urls.length) return attempt(idx + 1);
+      throw e;
+    });
+  };
+  return attempt(0);
+}
+/* 哪些情况回退旧 CloudBase：
+   - 新站不可用（连不上 / 404 / KV 没绑 / 5xx）：全部回退；
+   - 登录时新站说没这个账号：账号可能还没迁过去，回退旧边登录；
+   - token 不认：本机存的是旧 CloudBase 登录态，回退旧边继续用；
+   - 点赞/删评论时新站说评论不存在：评论可能还在旧边，回退旧边。
+   其余业务错误（ID 已注册、密码不对、昵称次数用完等）以新站为准，
+   不回退，免得两边数据打架。 */
+function shouldFallbackToCloudBase(data, e) {
+  if (!e) return false;
+  if (e.edgeUnavailable) return true;
+  if (!e.community) return false;
+  var code = e.code || "";
+  var msg = String(e.message || "");
+  if (data.action === "login" &&
+      (code === "user_not_found" || /还没注册|not.?found/i.test(msg))) return true;
+  if (code === "token_invalid" || isAuthExpired(e)) return true;
+  if ((data.action === "likeComment" || data.action === "deleteComment" ||
+       data.action === "adminDeleteComment") &&
+      (code === "comment_not_found" || /评论不存在/.test(msg))) return true;
+  return false;
+}
+function callCommunity(data) {
+  return callEdge(data).catch(function (e) {
+    if (!shouldFallbackToCloudBase(data, e)) throw e;
+    return callCloudBase(data);
   });
 }
 function submitAuth() {
@@ -4977,64 +5098,131 @@ function loadUsersList() {
   if (UI.commentsState === "idle") return loadComments();
   return Promise.resolve();
 }
+/* 评论列表（v1.21）：先拉 EdgeOne /api/community 的 listComments，
+   再拉旧 CloudBase comments 集合，两边合并去重（新站优先）。
+   过渡期评论可能一半在新站一半在旧边，合并后一条不丢；
+   迁完后旧边为空，等于只走新站。一边失败用另一边，
+   两边都失败才如实报错。 */
+function normalizeCommentDocs(docs) {
+  var likes = docs.filter(function (d) { return d && d.kind === "like"; })
+    .map(function (d) {
+      if (!d.targetId && d.commentId) d.targetId = d.commentId;
+      return d;
+    }).filter(function (d) { return d.targetId && d.username; });
+  var comments = docs.filter(function (d) {
+    return d && d.kind !== "like" && d.content;
+  }).map(function (d) {
+    if (!d._id && d.id) d._id = d.id;
+    d.uid = displayUidFor(d.username, d.uid);
+    if (!validProfileAvatar(d.avatar)) d.avatar = "";
+    d.nickname = validNickname(d.nickname) ? String(d.nickname).trim() : "";
+    d.replyTo = d.replyTo || d.parentId || d.parent_id || null;
+    if (typeof d.createdAt === "string") d.createdAt = Date.parse(d.createdAt) || 0;
+    else if (d.createdAt && typeof d.createdAt === "object") {
+      d.createdAt = d.createdAt.$date || (d.createdAt.seconds || 0) * 1000 || 0;
+    }
+    /* 点赞也可能以 likes 数组存在评论上，统一成本机 like 记录 */
+    if (Array.isArray(d.likes)) {
+      d.likes.forEach(function (u) {
+        var name = typeof u === "string" ? u : u && u.username;
+        if (name && !likes.some(function (l) {
+          return l.targetId === d._id && l.username === name;
+        })) {
+          likes.push({
+            _id: "like-" + d._id + "-" + name, kind: "like",
+            targetId: d._id, username: name, createdAt: 0
+          });
+        }
+      });
+    }
+    return d;
+  }).filter(function (d) { return d._id; });
+  return { comments: comments, likes: likes };
+}
+function mergeCommentDocs(edgeDocs, cloudDocs) {
+  var edge = normalizeCommentDocs(edgeDocs || []);
+  var cloud = normalizeCommentDocs(cloudDocs || []);
+  var byId = {}, comments = [];
+  /* 新站优先：同 ID 评论以 EdgeOne 那份为准 */
+  edge.comments.concat(cloud.comments).forEach(function (c) {
+    if (byId[c._id]) return;
+    byId[c._id] = c;
+    comments.push(c);
+  });
+  comments.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+  /* 同一账号的头像/昵称/UID 以最新一条评论为准，补齐旧评论上缺的
+     （新站列表里上传头像只带最新一条，其余靠这里补） */
+  var latestByUser = {};
+  comments.forEach(function (c) {
+    if (!c.username) return;
+    var key = String(c.username).toLowerCase();
+    if (!latestByUser[key]) latestByUser[key] = c;
+  });
+  comments.forEach(function (c) {
+    var latest = c.username ? latestByUser[String(c.username).toLowerCase()] : null;
+    if (latest && latest !== c) {
+      if (!validProfileAvatar(c.avatar) && validProfileAvatar(latest.avatar)) {
+        c.avatar = latest.avatar;
+      }
+      if (!validNickname(c.nickname) && validNickname(latest.nickname)) {
+        c.nickname = latest.nickname;
+      }
+      if (!normalizeUid(c.uid) && normalizeUid(latest.uid)) {
+        c.uid = displayUidFor(c.username, latest.uid);
+      }
+    }
+    if (c.replyTo && byId[c.replyTo]) {
+      if (!c.replyToUser) c.replyToUser = byId[c.replyTo].username;
+      if (!validNickname(c.replyToNickname)) {
+        c.replyToNickname = validNickname(byId[c.replyTo].nickname)
+          ? String(byId[c.replyTo].nickname).trim() : "";
+      }
+    }
+  });
+  var likeSeen = {}, likes = [];
+  edge.likes.concat(cloud.likes).forEach(function (l) {
+    var key = l.targetId + "|" + String(l.username).toLowerCase();
+    if (likeSeen[key]) return;
+    likeSeen[key] = true;
+    likes.push(l);
+  });
+  return { comments: comments, likes: likes };
+}
+function loadEdgeCommentDocs() {
+  return callEdge({ action: "listComments", limit: 200 }).then(function (res) {
+    if (Array.isArray(res.docs)) return res.docs;
+    return (res.comments || []).concat(res.likes || []);
+  });
+}
+function loadCloudCommentDocs() {
+  return ensureCloudDb().then(function (ctx) {
+    /* 旧边评论列表直读 comments 集合（所有人可读）；
+       orderBy 在云端偶发失败，改拉一批回来本机排序 */
+    return cloudRetry(function () {
+      return ctx.db.collection("comments").limit(200).get();
+    });
+  }).then(function (r) { return r.data || []; });
+}
 function loadComments() {
   if (commentsLoading) return Promise.resolve();
   commentsLoading = true;
   if (UI.commentsState !== "ready") UI.commentsState = "loading";
   UI.commentsError = "";
   if (UI.view === "comments") render();
-  return ensureCloudDb().then(function (ctx) {
-    /* 评论列表直读 comments 集合（所有人可读）；
-       orderBy 在云端偶发失败，改拉一批回来本机排序 */
-    return cloudRetry(function () {
-      return ctx.db.collection("comments").limit(200).get();
-    });
-  }).then(function (r) {
-    var docs = r.data || [];
-    UI.commentLikes = docs.filter(function (d) { return d.kind === "like"; })
-      .map(function (d) {
-        if (!d.targetId && d.commentId) d.targetId = d.commentId;
-        return d;
-      });
-    UI.comments = docs.filter(function (d) {
-      return d.kind !== "like" && d.content;
-    }).map(function (d) {
-      if (!d._id && d.id) d._id = d.id;
-      d.uid = displayUidFor(d.username, d.uid);
-      if (!validProfileAvatar(d.avatar)) d.avatar = "";
-      d.nickname = validNickname(d.nickname) ? String(d.nickname).trim() : "";
-      d.replyTo = d.replyTo || d.parentId || d.parent_id || null;
-      if (typeof d.createdAt === "string") d.createdAt = Date.parse(d.createdAt) || 0;
-      else if (d.createdAt && typeof d.createdAt === "object") {
-        d.createdAt = d.createdAt.$date || (d.createdAt.seconds || 0) * 1000 || 0;
-      }
-      /* 点赞也可能以 likes 数组存在评论上，统一成本机 like 记录 */
-      if (Array.isArray(d.likes)) {
-        d.likes.forEach(function (u) {
-          var name = typeof u === "string" ? u : u && u.username;
-          if (name && !UI.commentLikes.some(function (l) {
-            return l.targetId === d._id && l.username === name;
-          })) {
-            UI.commentLikes.push({
-              _id: "like-" + d._id + "-" + name, kind: "like",
-              targetId: d._id, username: name, createdAt: 0
-            });
-          }
-        });
-      }
-      return d;
-    }).sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
-    var byId = {};
-    UI.comments.forEach(function (c) { byId[c._id] = c; });
-    UI.comments.forEach(function (c) {
-      if (c.replyTo && byId[c.replyTo]) {
-        if (!c.replyToUser) c.replyToUser = byId[c.replyTo].username;
-        if (!validNickname(c.replyToNickname)) {
-          c.replyToNickname = validNickname(byId[c.replyTo].nickname)
-            ? String(byId[c.replyTo].nickname).trim() : "";
-        }
-      }
-    });
+  var edgeDocs = null, cloudDocs = null, edgeError = null, cloudError = null;
+  return loadEdgeCommentDocs().then(function (docs) {
+    edgeDocs = docs;
+  }, function (e) { edgeError = e; }).then(function () {
+    return loadCloudCommentDocs().then(function (docs) {
+      cloudDocs = docs;
+    }, function (e) { cloudError = e; });
+  }).then(function () {
+    if (!edgeDocs && !cloudDocs) {
+      throw cloudError || edgeError || new Error("comments-failed");
+    }
+    var merged = mergeCommentDocs(edgeDocs, cloudDocs);
+    UI.comments = merged.comments;
+    UI.commentLikes = merged.likes;
     UI.commentsState = "ready";
     syncUsersFromComments();
   }).catch(function (e) {
@@ -9536,7 +9724,7 @@ function initOfflineCache() {
       "assets/ko-fix-hoju.mp3", "assets/ko-fix-daehangno.mp3",
       "assets/ko-fix-peurangseu.mp3", "assets/ko-fix-reosia.mp3",
       "assets/ko-fix-jungguk.mp3", "assets/ko-fix-coex.mp3"];
-    window.caches.open("hanyu-pwa-v5").then(function (c) {
+    window.caches.open("hanyu-pwa-v6").then(function (c) {
       warm.forEach(function (u) { c.add(u).catch(function () {}); });
     }).catch(function () {});
   }
