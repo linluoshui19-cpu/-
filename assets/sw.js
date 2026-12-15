@@ -4,7 +4,7 @@
    Service-Worker-Allowed: / 头）；若把整个站点自托管，把本文件移到
    站点根目录并把注册路径改成 sw.js，即可获得完整离线能力。
    注册失败时页面还会用 Cache API 预缓存同一批文件兜底。 */
-var CACHE = "hanyu-pwa-v8";
+var CACHE = "hanyu-pwa-v9";
 var PRECACHE = [
   "../index.html",
   "app.css",
@@ -38,7 +38,7 @@ var PRECACHE = [
   "ko-fix-hoju.mp3",
   "ko-fix-jungguk.mp3",
   "ko-fix-monggo.mp3",
-  "ko-fix-myeongdong.mp3",
+  "ko-fix-myeongdong-v124.mp3",
   "ko-fix-peurangseu.mp3",
   "ko-fix-reosia.mp3",
   "favicon-32.png",

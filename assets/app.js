@@ -124,15 +124,23 @@ var chunkBuffers = {};     // chunk index -> decoded AudioBuffer
 var chunkLoading = {};     // chunk index -> Promise<AudioBuffer>
 var chunkOrder = [];       // LRU of decoded chunks; keep at most 3 (~20 MB each)
 function clipFor(text) { return AUDIO_CLIPS[text] || null; }
-/* v1.20 发音修复：这几个词单独录的那条和例句里读法不一致（明洞最明显，
-   单独那条又快又含糊，例句「명동에서 쇼핑해요」反而是对的）。
+/* v1.20 发音修复：这几个词单独录的那条和例句里读法不一致。
    不按音标重拼，直接从例句/搭配录音里把这个词截出来当单词发音，
-   声音和例句完全一致：명동←명동 거리、몽고←몽고 사람、호주←호주 사람、
+   声音和例句完全一致：몽고←몽고 사람、호주←호주 사람、
    대학로←대학로 극장、프랑스←프랑스 사람、러시아←러시아 사람、
    중국←중국 친구、COEX몰←COEX몰 영화관。截取点都在词后的停顿里，
-   尾部留了静音。文件读不到时自动退回原来的单词录音，不会没声音。 */
+   尾部留了静音。文件读不到时自动退回原来的单词录音，不会没声音。
+   v1.24 明洞重录：用户反馈明洞还是特别不对。查下来两个问题叠加：
+   (1) v1.20 的 명동 是从搭配「명동 거리」截的，又快又含糊；
+   (2) App（file://）里 fetch 读本地修复文件被 WebView 拦，失败后
+   退回原来那条错的单词录音，用户听到的根本不是修复版。
+   这次 명동 直接从例句「명동에서 쇼핑해요」截取（全局时间轴
+   3172.06–3172.61s，에  onset 前的低谷处收尾、尾部淡出+静音，
+   增益 +4dB 对齐其它单词），新文件名 ko-fix-myeongdong-v124.mp3
+   防旧缓存；播放改走 playWordFixElement 元素直读（见下），
+   App 里不再靠 fetch 本地文件。 */
 var WORD_AUDIO_FIX = {
-  "명동": "assets/ko-fix-myeongdong.mp3",
+  "명동": "assets/ko-fix-myeongdong-v124.mp3",
   "몽고": "assets/ko-fix-monggo.mp3",
   "호주": "assets/ko-fix-hoju.mp3",
   "대학로": "assets/ko-fix-daehangno.mp3",
@@ -159,14 +167,59 @@ function loadFixBuffer(text) {
   });
   return fixLoading[text];
 }
+var fixAudioEl = null;
+/* 修复音频元素直读：App 是 file:// 本地页面，fetch 读本地 mp3 会被
+   WebView 拦（背景音乐 v1.23 就是这个坑），以前失败就退回原来那条
+   错的单词录音，明洞在 App 里一直没修好。元素直读和图片一样是
+   子资源加载，file:// 也能播；慢速靠 preservesPitch 保音高。 */
+function playWordFixElement(text, rate, seq) {
+  var r = Math.min(1.5, Math.max(0.4, rate == null ? 1 : rate));
+  try {
+    if (!fixAudioEl) { fixAudioEl = new Audio(); fixAudioEl.preload = "auto"; }
+    var el = fixAudioEl;
+    stopCurrentClip();
+    el.onerror = function () {
+      if (seq !== speakSeq) return;
+      var clip = clipFor(text);
+      if (clip) playClip(text, clip, rate, seq);
+      else speakTTS(text, rate, seq);
+    };
+    el.onended = function () { if (seq === speakSeq) clipEnded(seq); };
+    try { el.preservesPitch = true; } catch (e) {}
+    try { el.webkitPreservesPitch = true; } catch (e) {}
+    el.playbackRate = r;
+    if (el.getAttribute("data-fix") !== text) {
+      el.src = WORD_AUDIO_FIX[text];
+      el.setAttribute("data-fix", text);
+    } else {
+      try { el.currentTime = 0; } catch (e) {}
+    }
+    clipPlayingUntil = Date.now() + 1500 / r;
+    var p = el.play();
+    if (p && p.catch) p.catch(function (err) {
+      if (seq !== speakSeq) return;
+      if (err && err.name === "NotAllowedError") {
+        clipPlayingUntil = 0;
+        pendingSpeak = { text: text, rate: rate, at: Date.now() };
+      } else if (el.onerror) el.onerror();
+    });
+  } catch (e) {
+    var clip2 = clipFor(text);
+    if (clip2) playClip(text, clip2, rate, seq);
+    else speakTTS(text, rate, seq);
+  }
+}
 function playWordFix(text, rate, seq) {
   var r = Math.min(1.5, Math.max(0.4, rate == null ? 1 : rate));
   clipPlayingUntil = Date.now() + 1200;
+  /* App / 本地文件：直接元素直读，不走 fetch（会被拦，见上） */
+  if (window.location.protocol === "file:") {
+    playWordFixElement(text, rate, seq);
+    return;
+  }
   var ctx = ensureAudioCtx();
   if (!ctx) {
-    var clip0 = clipFor(text);
-    if (clip0) playClip(text, clip0, rate, seq);
-    else speakTTS(text, rate, seq);
+    playWordFixElement(text, rate, seq);
     return;
   }
   var resumeP = (ctx.state === "suspended" && ctx.resume)
@@ -182,10 +235,9 @@ function playWordFix(text, rate, seq) {
     }
     startClipSource(ctx, parts[0], 0, parts[0].duration, r, seq);
   }).catch(function () {
+    /* fetch/解码失败先退元素直读，还不行才退原单词录音 */
     if (seq !== speakSeq) return;
-    var clip = clipFor(text);
-    if (clip) playClip(text, clip, rate, seq);
-    else speakTTS(text, rate, seq);
+    playWordFixElement(text, rate, seq);
   });
 }
 function chunkIndexFor(clip) {
@@ -928,6 +980,9 @@ function stopCurrentClip() {
   }
   if (htmlStopTimer) { clearTimeout(htmlStopTimer); htmlStopTimer = null; }
   if (htmlAudioEl) { try { htmlAudioEl.pause(); } catch (e) {} }
+  if (typeof fixAudioEl !== "undefined" && fixAudioEl) {
+    try { fixAudioEl.pause(); } catch (e) {}
+  }
 }
 function clipEnded(seq) {
   if (seq !== speakSeq) return;
@@ -2823,9 +2878,14 @@ var animUpdateNotice = true, lastUpdateNoticeOpen = false;
 function studyPopClass() { return studyPop ? " animate-pop" : ""; }
 function settings() { return DB.settings; }
 /* ---------- 检查更新 ----------
-   安卓壳预留 window.NativeUpdate：check() 手动触发静默查更新（有新版弹
-   原生更新窗，没新版不弹窗、也不回结果），versionName() 返回当前版本。
+   安卓壳 window.NativeUpdate（v1.24 起应用内更新）：check() 手动触发
+   查新站 version.json，有新版弹原生更新窗，点「立即更新」就在 App
+   里用 Range 分段下载 APK（进度条显示已下 MB/百分比，某段失败自动
+   重试，下完校验 sha256 后调起系统安装），全程不跳浏览器、不去
+   下载页；没新版不弹窗、也不回结果，versionName() 返回当前版本。
    所以安卓端只能如实说「没有弹窗就是已是最新」，不能假装已确认。
+   注意：v1.23 及更旧的壳点更新还是跳浏览器下载页（旧壳改不了），
+   升到 v1.24 后之后的更新才走应用内。
    网页版（iPhone 主屏幕 / Safari 等，没有 NativeUpdate）：
    - 打开页面（及从后台切回来）时静默 fetch 同源 version.json，
      线上版本比下面内嵌的 WEB_VERSION 高，就在页面顶部出现提示条
@@ -2839,27 +2899,34 @@ function settings() { return DB.settings; }
    单文件都小于 20MiB；APK 内 assets 同步同一套文件离线可用）。
    这样还停在旧页面（内嵌旧版本号）的用户会看到提示条，点刷新
    拿到内嵌新版本号的页面后提示条自动消失；若忘了改这里，
-   刷新后还会再弹提示条。本版内嵌 1.23，
-   发版时 version.json 与 APK 版本号同步改成 1.23。
+   刷新后还会再弹提示条。本版内嵌 1.24，
+   发版时 version.json 与 APK 版本号同步改成 1.24（versionCode 26）。
    ★ 发版时同步改 UPDATE_NOTICE_ITEMS ★：把本次更新说明写进下面
    的常量（和 WEB_VERSION 一起改），并在 UPDATE_HISTORY 最前面
    加一条新版记录；用户更新后第一次打开主页，会先弹出只讲
    当前版的「更新公告 vX」，点「知道了」后记住已看版本，
    同一版本不再弹；设置「更新公告」一栏点开可看历代更新。 */
-var WEB_VERSION = "1.23";
-/* 本次公告说明（v1.23 背景音乐修复）：随 WEB_VERSION 一起改。
+var WEB_VERSION = "1.24";
+/* 本次公告说明（v1.24 应用内更新）：随 WEB_VERSION 一起改。
    搬站奖励还没领的照常领：登录自动到账，弹窗下方奖励卡
    （见 moveRewardCardHTML）显示到账状态。 */
 var UPDATE_NOTICE_ITEMS = [
-  "修复安卓 App 里背景音乐播不出来的问题：以前点播放会提示「背景音乐没能播放，先停下了」，现在内置 12 首纯音乐在 App 里能正常播放，离线也能听。",
-  "背景音乐的响度、单曲循环、自然切换、上一首/下一首都照常，读单词发音时还是会自动压低。",
+  "安卓 App 新增应用内更新：以后有新版本，打开 App 或在设置里点「检查更新」，弹窗里可以选「应用内更新」或「浏览器下载」。选应用内就在 App 里分段下载，进度条会显示已下载多少，下完自动打开安装，不用跳浏览器；想用浏览器下载也照样可以。",
+  "下载中途网络不稳会自动重试，取消或失败后已下的部分还留着，再点更新接着下，不用从头来；下完会校验安装包完整才打开安装。",
+  "这一版 v1.24 本身还要先在下载页装一次，装好之后，下次更新就能在 App 里完成。学习进度、洛币和形象都不会丢。",
+  "「明洞」명동 发音重新录了：单词发音直接从例句「명동에서 쇼핑해요」里截取，和例句里读的完全一致；之前 App 里点明洞听到的还是旧的那条，这次一并修好。",
   "搬站奖励 500 洛币还没领的同学，登录后会自动到账，每账号一次。"
 ];
 /* 历代更新（新到旧）：设置「更新公告」点开看这个列表；
    发版时在最前面加一条，当前版那条直接用上面的
    UPDATE_NOTICE_ITEMS，保证主页弹窗和列表里写的一致。 */
 var UPDATE_HISTORY = [
-  { version: "1.23", items: UPDATE_NOTICE_ITEMS },
+  { version: "1.24", items: UPDATE_NOTICE_ITEMS },
+  { version: "1.23", items: [
+  "修复安卓 App 里背景音乐播不出来的问题：以前点播放会提示「背景音乐没能播放，先停下了」，现在内置 12 首纯音乐在 App 里能正常播放，离线也能听。",
+  "背景音乐的响度、单曲循环、自然切换、上一首/下一首都照常，读单词发音时还是会自动压低。",
+  "搬站奖励 500 洛币还没领的同学，登录后会自动到账，每账号一次。"
+  ] },
   { version: "1.22", items: [
   "我们搬站了！新地址是 hanyu.qcxz.cn，下载页 hanyu.qcxz.cn/update.html，原账号原密码直接登录，不用重新注册。",
   "以后我们都会在这里生根发芽，陪大家一起学韩语。",
@@ -3161,7 +3228,7 @@ function checkForUpdate() {
     }
     /* 原生检查不回结果：等一会儿再把判断方法告诉用户 */
     setTimeout(function () {
-      var msg = "已检查完成（当前 " + currentVersionBig() + "）：有新版本会弹出更新提示；没有弹窗，就是已是最新版本。";
+      var msg = "已检查完成（当前 " + currentVersionBig() + "）：有新版本会弹出更新窗，可选「应用内更新」在 App 里下载安装，或「浏览器下载」去下载页；没有弹窗，就是已是最新版本。";
       setUpdateStatus(msg, false);
       notice(msg);
     }, 2500);
@@ -4173,7 +4240,11 @@ function settingsHTML() {
     '<span style="min-width:0;flex:1"><span class="small muted" style="display:block">当前版本</span>' +
     '<span style="display:block;font-size:1.375rem;font-weight:800;line-height:1.3;color:#e86a17">' +
     esc(currentVersionBig()) + "</span>" +
-    '<span class="small muted" style="display:block;line-height:1.55">看这里就能确认是不是新版；点下面「检查更新」可查线上最新版。</span></span></div>' +
+    '<span class="small muted" style="display:block;line-height:1.55">' +
+    (nativeUpdate()
+      ? "看这里就能确认是不是新版；有新版时可选在 App 里下载安装，或去浏览器下载页。"
+      : "看这里就能确认是不是新版；点下面「检查更新」可查线上最新版。") +
+    "</span></span></div>" +
     '<button type="button" data-action="check-update"' +
     (UI.updateChecking ? " disabled" : "") +
     ' aria-label="检查更新，' + esc(currentVersionLabel()) +
@@ -9709,11 +9780,11 @@ function initOfflineCache() {
       "assets/app.css", "assets/native-bridge.js", "assets/cover.js",
       "assets/data.js", "assets/app.js",
       "assets/apple-touch-icon.png", "assets/icon-192.png", "assets/icon-512.png",
-      "assets/ko-fix-myeongdong.mp3", "assets/ko-fix-monggo.mp3",
+      "assets/ko-fix-myeongdong-v124.mp3", "assets/ko-fix-monggo.mp3",
       "assets/ko-fix-hoju.mp3", "assets/ko-fix-daehangno.mp3",
       "assets/ko-fix-peurangseu.mp3", "assets/ko-fix-reosia.mp3",
       "assets/ko-fix-jungguk.mp3", "assets/ko-fix-coex.mp3"];
-    window.caches.open("hanyu-pwa-v8").then(function (c) {
+    window.caches.open("hanyu-pwa-v9").then(function (c) {
       warm.forEach(function (u) { c.add(u).catch(function () {}); });
     }).catch(function () {});
   }

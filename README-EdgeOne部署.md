@@ -1,10 +1,43 @@
-# 洛水韩语 v1.23 · EdgeOne 部署说明（Blob 版，只走新站）
+# 洛水韩语 v1.24 · EdgeOne 部署说明（Blob 版，只走新站）
 
 整站（页面 + 账号/评论云数据库）搬到 EdgeOne Makers
 （GitHub 仓库 + EdgeOne 部署，域名 hanyu.qcxz.cn）。
 账号评论存储用 **EdgeOne Blob**：免审批、免开通、免绑定，
 `getStore("hanyu-community")` 首次调用自动建命名空间，
 不用等 KV 审批。
+
+**v1.24 变化（应用内更新）**
+
+- 安卓 App 新增应用内更新（壳 UpdateChecker 重写）：启动静默查 /
+  设置「检查更新」查新站 version.json，有新版弹原生更新窗，
+  可选「应用内更新」或「浏览器下载」：选应用内就在 App 里
+  下载安装不跳浏览器，选浏览器照旧打开下载页 update.html。
+  应用内下载先读
+  /api/download?meta=1 拿总大小/sha256，再用 Range 头按 2MiB
+  一段逐段拉 /api/download（整包直下会 413，见 v1.23 下载修复；
+  某段回 413 自动对半拆小，失败自动重试 3 次），进度条显示
+  百分比和已下/总 MB，可取消；取消/失败后已下部分留在 cache
+  里，再点更新从断点接着下；下完核对大小与 sha256，对了才
+  调起系统安装（FileProvider + REQUEST_INSTALL_PACKAGES，
+  没授权先去系统设置允许，回来自动接着下载）。应用内下载
+  失败弹窗可「重试 / 浏览器下载 / 稍后」。
+- 鸡蛋问题如实说：v1.23 及更旧的壳点更新还是跳浏览器下载页
+  （旧壳代码改不了），用户先在 update.html 装上 v1.24，
+  之后的更新才走应用内。update.html 保留给旧版、新装用户和
+  选浏览器下载的人，分段下载逻辑不变。
+- 「明洞」명동 发音重录：单词发音直接从例句「명동에서
+  쇼핑해요」截取（ko-fix-myeongdong-v124.mp3，与例句同一
+  声音），替换 v1.20 从搭配「명동 거리」截的旧修复文件；
+  同时修 App 里修复音频播放：file:// 下 fetch 本地 mp3 被
+  WebView 拦、以前失败退回旧错录音，现在改 <audio> 元素
+  直读（其余 7 个修复词同一路径一并修好）。
+- 版本同步：app.js WEB_VERSION 1.24、version.json
+  versionName/webVersion 1.24、versionCode 26、APK
+  versionName 1.24 / versionCode 26（同签名覆盖安装）。
+  发版仍是：部署整站 zip + 分片上传 v1.24 APK
+  （--version-name 1.24 --version-code 26），两件都做完
+  应用内更新才有包可下；meta 的 versionCode 不比当前新时
+  App 会提示「安装包还没准备好」，不会误装旧包。
 
 **v1.23 变化**
 
@@ -53,7 +86,7 @@
   设置「答错震动」可开关，默认开；安卓可用，iPhone 网页版不支持。
   APK 壳打包时须带 `android.permission.VIBRATE` 权限才会震。
 
-## 整站 zip 结构（han-yu-site-edgeone-v1.23.zip）
+## 整站 zip 结构（han-yu-site-edgeone-v1.24.zip）
 
 ```
 index.html                        页面壳
@@ -61,7 +94,7 @@ assets/…                          样式/程序/词库/发音/音乐/图片（
 cloud-functions/api/community.js  账号/评论 API -> /api/community（Node 云函数 + Blob SDK）
 cloud-functions/api/download.js   APK 下载 -> /api/download（Blob 分片流式拼回）
 package.json                      依赖 @edgeone/pages-blob（部署时自动安装）
-version.json                      v1.23（versionCode 25），apkUrl 指 /api/download
+version.json                      v1.24（versionCode 26），apkUrl 指 /api/download
 update.html                       更新下载页，点击后 Range 分段拉 /api/download 拼 Blob 下载（防 413）
 upload-apk.mjs                    APK 分片上传脚本（本机跑，不参与部署运行）
 README-EdgeOne部署.md             本文件
@@ -85,7 +118,7 @@ version.json 的 `apkUrl` 指它，update.html 点击后用 Range
    并能打开。不用开通 KV、不用绑变量、
    不用设任何环境变量（adminImport 才需要，见下）。
 2. **健康检查**：浏览器打开 `https://hanyu.qcxz.cn/api/community`，
-   应看到 `{"ok":true,"service":"community","version":"1.23","blob":true,...}`。
+   应看到 `{"ok":true,"service":"community","version":"1.24","blob":true,...}`。
 3. 用原账号登录验证：站长 `linluoshui527`（UID 001，ID 要填完整，
    少了 527 登不进去）、002、003 原密码都能登；登录后主页弹
    搬站公告，补偿卡显示「已到账 +500」；退出重登不再发，
@@ -115,7 +148,7 @@ Range 断点续传。上传接口用密钥保护，别人传不了、改不了�
 
    ```bash
    DOWNLOAD_UPLOAD_SECRET=你的密钥 node upload-apk.mjs 洛水韩语.apk \
-     --version-name 1.23 --version-code 25
+     --version-name 1.24 --version-code 26
    ```
 
    每片失败自动重试 3 次；中途断了重跑即可（同序号分片覆盖）。

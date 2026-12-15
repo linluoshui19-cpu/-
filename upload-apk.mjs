@@ -9,7 +9,7 @@
 
    用法（Node 18+，无需装依赖）：
      DOWNLOAD_UPLOAD_SECRET=你的密钥 node upload-apk.mjs 洛水韩语.apk \
-       --version-name 1.23 --version-code 25
+       --version-name 1.24 --version-code 26
    可选：--url https://hanyu.qcxz.cn/api/download（默认就是它）
          --chunk-size 2097152（默认 2MiB，勿超 4MiB）
    密钥要和 EdgeOne 项目环境变量 DOWNLOAD_UPLOAD_SECRET 一致

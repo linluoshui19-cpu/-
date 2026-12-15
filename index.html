@@ -16,7 +16,10 @@
      package.json）；v1.22 起去掉旧 CloudBase SDK 与回退。APK 超单文件
      上限，分片存 Blob 经同目录 download.js 在 /api/download 本域名
      直下，version.json 的 apkUrl 指它（上传见 assets/edgeone/README）。
-     加载顺序不能换：原生桥 → 样式 → 封面 → 词库数据 → 主程序。 -->
+     加载顺序不能换：原生桥 → 样式 → 封面 → 词库数据 → 主程序。
+     v1.24 起安卓 App 应用内更新：壳查 version.json，有新版在
+     App 内 Range 分段下载 APK（进度/重试/断点续下/sha256 校验）
+     后调起安装，不跳浏览器；旧壳仍跳下载页装这一版。 -->
 <script src="assets/native-bridge.js"></script>
 <!-- PWA / iPhone 添加到主屏幕：全屏、한 图标、启动图 -->
 <link rel="manifest" href="assets/manifest.webmanifest" />

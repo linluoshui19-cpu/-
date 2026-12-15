@@ -1068,7 +1068,7 @@ export async function onRequest(context) {
   if (request.method === "GET") {
     /* 健康检查：部署后打开 /api/community 应看到 blob:true */
     return json({
-      ok: true, service: "community", version: "1.23",
+      ok: true, service: "community", version: "1.24",
       blob: true, store: BLOB_STORE_NAME, seeded: seeded,
     });
   }
