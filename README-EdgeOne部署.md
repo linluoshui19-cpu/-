@@ -22,6 +22,9 @@
   不再出现「连不上云端 anon:unreachable」。
 - 旧账号（UID 001/002/003 等）与评论已导入 Blob，
   原 ID、原密码直接登录，不用重新注册。
+- 答错震动：答错/拼错/听写错时手机震一下（`navigator.vibrate`），
+  设置「答错震动」可开关，默认开；安卓可用，iPhone 网页版不支持。
+  APK 壳打包时须带 `android.permission.VIBRATE` 权限才会震。
 
 ## 整站 zip 结构（han-yu-site-edgeone-v1.22.zip）
 

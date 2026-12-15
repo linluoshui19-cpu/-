@@ -200,9 +200,22 @@ function ensureAudioCtx() {
   try { audioCtx = new AC(); } catch (e) { audioCtx = null; }
   return audioCtx;
 }
+/* 答错震动：答错/拼错/听写错都走 playFx(false)，在这里统一震。
+   与答题音效开关互相独立（关音效照样震）；设置「答错震动」可关。
+   安卓浏览器/APK 支持 navigator.vibrate（APK 壳需 VIBRATE 权限），
+   iPhone 网页版没有这个接口，静默跳过。 */
+function vibrateWrong() {
+  try {
+    if (typeof settings === "function" && settings().vibrateOnWrong === false) return;
+    if (navigator && typeof navigator.vibrate === "function") {
+      navigator.vibrate([70, 40, 70]);
+    }
+  } catch (e) { /* 震不了不影响答题 */ }
+}
 /* 答题提示音：WebAudio 合成，不依赖外部文件；音量压低，不盖过单词发音 */
 function playFx(correct) {
   try { petReact(correct); } catch (e) { /* 宠物反应失败不影响答题 */ }
+  if (!correct) vibrateWrong();
   try {
     if (typeof settings === "function" && settings().soundFx === false) return;
     var ctx = ensureAudioCtx();
@@ -2474,7 +2487,7 @@ function claimOrBuyAvatar(id) {
 
 /* ---------- persistent state (this device only) ---------- */
 var STORE_KEY = "han-yu-dan-ci-offline-v1";
-var DEFAULT_SETTINGS = { dailyNew: 20, dailyOrder: "normal", autoPlay: true, spellingEnabled: true, soundFx: true, rate: 1, wallpaper: "coast",
+var DEFAULT_SETTINGS = { dailyNew: 20, dailyOrder: "normal", autoPlay: true, spellingEnabled: true, soundFx: true, vibrateOnWrong: true, rate: 1, wallpaper: "coast",
   /* 自选背景图：压缩后的 data URL 存在本机设置里，刷新/重开都在，可删除 */
   customWallpaper: "", customWallpaperTone: "", customWallpaperName: "",
   /* 背景音乐：开关 / 当前曲目（内置 id 或 imported:<本地id>）/ 响度 0-1 /
@@ -2558,6 +2571,8 @@ function sanitizeState(raw) {
   /* 背景音乐设置清洗：响度夹在 0-1，模式只认单曲循环/自然切换，
      曲目只认内置 id 或 imported:<id>（导入曲目在 IndexedDB 里） */
   s.settings.bgmOn = s.settings.bgmOn !== false;
+  /* 答错震动默认开：旧存档没有这个键，补成 true，开关显示才对得上 */
+  s.settings.vibrateOnWrong = s.settings.vibrateOnWrong !== false;
   if (!isFinite(s.settings.bgmVolume)) s.settings.bgmVolume = 0.22;
   s.settings.bgmVolume = Math.min(1, Math.max(0, Number(s.settings.bgmVolume)));
   /* v1.19：背景音乐整体调轻——旧版存下的响度一次性减半（只动音乐，
@@ -2802,11 +2817,10 @@ var WEB_VERSION = "1.22";
    第一项就是补偿本身，弹窗上方还有一张补偿卡显示到账状态
    （见 moveRewardCardHTML），两处说法保持一致。 */
 var UPDATE_NOTICE_ITEMS = [
-  "搬站补偿：为了弥补搬站期间登录受影响的大家，每人奖励 500 洛币。每个账号只能领一次，登录后自动到账，不用手动领取；还没登录的先用原账号原密码登录，登录成功就自动发。重复登录、换设备登录都不会重复发。",
-  "新站域名是 hanyu.qcxz.cn：以后打开网站、下载和更新都认这个地址，下载页是 hanyu.qcxz.cn/update.html，旧地址不用再记了。",
-  "账号已经全部搬到新站：原来的账号（包括 UID 001、002、003）用原 ID、原密码直接登录，不用重新注册，之前的评论也都在。登录时 ID 要填完整，站长是 linluoshui527，少了 527 就登不进去。",
-  "登录只走新站了：以前新站查不到账号会自动切回旧云端，反而报「连不上云端」把人挡在门外；现在去掉旧回退，登录、注册、评论都只连新站，报错就是新站的真实原因，不再绕一圈。",
-  "学习进度、洛币余额和虚拟形象都存在本机，搬站不受影响；500 洛币到账后在首页洛币和明细里能看到「搬站补偿」这一笔。"
+  "搬站完成，新地址 hanyu.qcxz.cn，下载页 hanyu.qcxz.cn/update.html。",
+  "每人补偿 500 洛币，每账号一次，登录自动到账。",
+  "原账号原密码直接登录，不用重新注册。",
+  "新增答错震动，设置里可关（安卓可用，iPhone 网页版不支持）。"
 ];
 /* 历代更新（新到旧）：设置「更新公告」点开看这个列表；
    发版时在最前面加一条，当前版那条直接用上面的
@@ -4053,6 +4067,7 @@ function settingsHTML() {
   html += '<section style="margin-top:2rem">' +
     toggleRow("自动发音", "每个词出现时自动播放韩语发音", "autoPlay") +
     toggleRow("答题音效", "答对风铃声、答错低音提示", "soundFx") +
+    toggleRow("答错震动", "答错、拼错、听写错时手机震一下提醒（安卓可用，iPhone 网页版不支持震动）", "vibrateOnWrong") +
     toggleRow("拼写练习", "每学满20个词弹出拼写界面；复习第三关默写（十个一组，全对奖励30洛币）", "spellingEnabled") +
     "</section>";
   html += bgmSettingsHTML();
@@ -6135,24 +6150,21 @@ function moveRewardCardHTML() {
   var amount = r.amount || MOVE_REWARD_AMOUNT;
   var status;
   if (AUTH.status !== "in" || !AUTH.token) {
-    status = "你还没登录：用原账号原密码登录后，" + amount +
-      " 洛币自动到账，不用重新注册，也不用手动领取。";
+    status = "还没登录：原账号原密码登录后 " + amount + " 洛币自动到账。";
   } else if (r.state === "granted" && r.username === AUTH.username) {
-    status = "已到账：+" + amount + " 洛币，当前余额 " + coinBalance() +
-      "。明细里能看到「搬站补偿」这一笔。";
+    status = "已到账：+" + amount + " 洛币，当前余额 " + coinBalance() + "。";
   } else if (r.state === "already" && r.username === AUTH.username) {
-    status = "这个账号已经领过了（每账号一次），不会重复发。";
+    status = "这个账号已领过，不会重复发。";
   } else if (r.state === "error" && r.username === AUTH.username) {
-    status = "这次没连上云端确认到账，先不假发；联网后重新打开或重新登录，会自动补发，不会重复发。";
+    status = "没连上确认，联网后重新打开会自动补发。";
   } else {
-    status = "正在确认到账…登录状态下会自动发，不用手动领取。";
+    status = "正在确认到账…";
   }
   return '<section class="move-reward-card" aria-label="搬站补偿 ' + amount + ' 洛币">' +
     '<span class="move-reward-coin">' + coinIco(true) + "</span>" +
     '<span style="min-width:0;flex:1">' +
-    '<span class="move-reward-title">搬站补偿 +' + amount + " 洛币</span>" +
-    '<span class="move-reward-text">为了弥补搬站期间登录受影响的大家，每人奖励 ' +
-    amount + " 洛币。每个账号只能领一次，登录后自动到账。</span>" +
+    '<span class="move-reward-title">搬站补偿 +' + amount + ' 洛币</span>' +
+    '<span class="move-reward-text">每账号一次，登录自动到账。</span>' +
     '<span class="move-reward-status" role="status">' + esc(status) + "</span>" +
     "</span></section>";
 }
@@ -6166,7 +6178,7 @@ function updateNoticeHTML() {
   var title = history ? "更新公告" : "搬站公告 · v" + esc(WEB_VERSION);
   var sub = history
     ? "历代更新，从新到旧。当前版本 v" + esc(WEB_VERSION) + "。"
-    : "网站搬好了，补偿和这次的变化都在这里，点「知道了」开始学习。";
+    : "搬站完成，新地址 hanyu.qcxz.cn。";
   var body = history
     ? '<div class="update-history">' + UPDATE_HISTORY.map(function (rel) {
         return '<section class="update-history-rel">' +
@@ -9110,6 +9122,8 @@ function handleAction(action, el) {
     case "toggle-setting":
       DB.settings[el.dataset.key] = !DB.settings[el.dataset.key];
       persist();
+      /* 打开「答错震动」时当场震一下，让用户确认这台手机能震 */
+      if (el.dataset.key === "vibrateOnWrong" && DB.settings.vibrateOnWrong) vibrateWrong();
       render();
       break;
     case "set-daily": DB.settings.dailyNew = Number(el.dataset.n); persist(); render(); break;
