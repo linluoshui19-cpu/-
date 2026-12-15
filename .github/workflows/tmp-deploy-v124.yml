@@ -1,0 +1,50 @@
+name: tmp-deploy-v124
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip v1.24 site and commit
+        run: |
+          set -e
+          curl -fL -o /tmp/site.zip https://github.com/linluoshui19-cpu/-/releases/download/tmp-deploy-v124/han-yu-site-edgeone-v1.24.zip
+          mkdir -p /tmp/site
+          unzip -q -o /tmp/site.zip -d /tmp/site
+          SRC=/tmp/site
+          if [ ! -e "$SRC/index.html" ]; then
+            d=$(find /tmp/site -mindepth 2 -maxdepth 3 -name index.html | head -n 1)
+            if [ -n "$d" ]; then SRC=$(dirname "$d"); fi
+          fi
+          rsync -a --exclude '.git/' --exclude '.github/' --exclude 'node_modules/' --exclude '*.apk' --exclude '*.zip' "$SRC"/ ./
+          rm -f .github/workflows/tmp-deploy-v124.yml
+          cat version.json; echo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short | head -n 100
+          if git diff --cached --quiet; then echo "no changes"; else git commit -m "Deploy v1.24" && git push; fi
+      - name: Wait EdgeOne v1.24 and upload APK chunks
+        env:
+          DOWNLOAD_UPLOAD_SECRET: ${{ secrets.DOWNLOAD_UPLOAD_SECRET }}
+        run: |
+          set -e
+          for i in $(seq 1 40); do
+            echo "poll $i"
+            v=$(curl -s "https://hanyu.qcxz.cn/version.json?t=$(date +%s)" || true)
+            echo "$v" | head -c 300; echo
+            if echo "$v" | grep -q '"versionName":"1.24"'; then break; fi
+            if [ "$i" = "40" ]; then echo "EdgeOne deploy timeout"; exit 1; fi
+            sleep 20
+          done
+          curl -fL -o /tmp/luoshui-hanyu-v124.apk https://github.com/linluoshui19-cpu/-/releases/download/tmp-deploy-v124/luoshui-hanyu-v124.apk
+          ls -l /tmp/luoshui-hanyu-v124.apk
+          VN=$(node -p "JSON.parse(require('fs').readFileSync('version.json','utf8')).versionName")
+          VC=$(node -p "JSON.parse(require('fs').readFileSync('version.json','utf8')).versionCode")
+          echo "versionName=$VN versionCode=$VC"
+          node upload-apk.mjs /tmp/luoshui-hanyu-v124.apk --version-name "$VN" --version-code "$VC"
+          curl -s "https://hanyu.qcxz.cn/api/download?meta=1&t=$(date +%s)"; echo
+          curl -s "https://hanyu.qcxz.cn/version.json?t=$(date +%s)"; echo
