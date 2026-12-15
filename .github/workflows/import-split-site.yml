@@ -32,7 +32,7 @@ jobs:
           echo "SRC=$src"
           ls -la "$src"
           rsync -a --exclude '*.apk' --exclude '*.APK' --exclude 'han-yu-site-split.zip' "$src"/ ./
-          find . -path ./.git -prune -o -iname '*.apk' -print -delete
+          find . -not -path './.git/*' -iname '*.apk' -print -delete
           rm -f han-yu-site-split.zip
           git rm -q .github/workflows/import-split-site.yml
           echo '--- root ---'
@@ -40,8 +40,8 @@ jobs:
           echo '--- assets count ---'
           find assets -type f | wc -l
           echo '--- largest files (bytes) ---'
-          find . -path ./.git -prune -o -type f -printf '%s %p\n' | sort -nr | head -n 20
-          largest=$(find . -path ./.git -prune -o -type f -printf '%s\n' | sort -nr | head -n 1)
+          find . -not -path './.git/*' -type f -printf '%s %p\n' | sort -nr | head -n 20
+          largest=$(find . -not -path './.git/*' -type f -printf '%s\n' | sort -nr | head -n 1)
           echo "LARGEST_BYTES=$largest"
           test "$largest" -lt 26214400
           test -f index.html
