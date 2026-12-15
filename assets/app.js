@@ -2817,16 +2817,18 @@ var WEB_VERSION = "1.22";
    第一项就是补偿本身，弹窗上方还有一张补偿卡显示到账状态
    （见 moveRewardCardHTML），两处说法保持一致。 */
 var UPDATE_NOTICE_ITEMS = [
-  "搬站完成，新地址 hanyu.qcxz.cn，下载页 hanyu.qcxz.cn/update.html。",
-  "每人补偿 500 洛币，每账号一次，登录自动到账。",
-  "原账号原密码直接登录，不用重新注册。",
-  "新增答错震动，设置里可关（安卓可用，iPhone 网页版不支持）。"
+  "我们搬站了！新地址是 hanyu.qcxz.cn，下载页 hanyu.qcxz.cn/update.html，原账号原密码直接登录，不用重新注册。",
+  "以后我们都会在这里生根发芽，陪大家一起学韩语。",
+  "每人奖励 500 洛币，每账号一次，登录后自动到账。",
+  "感谢大家一直以来的陪伴，祝大家韩语学习顺利！"
 ];
 /* 历代更新（新到旧）：设置「更新公告」点开看这个列表；
    发版时在最前面加一条，当前版那条直接用上面的
    UPDATE_NOTICE_ITEMS，保证主页弹窗和列表里写的一致。 */
 var UPDATE_HISTORY = [
-  { version: "1.22", items: UPDATE_NOTICE_ITEMS },
+  { version: "1.22", items: UPDATE_NOTICE_ITEMS.concat([
+  "新增答错震动，设置里可关（安卓可用，iPhone 网页版不支持）。"
+  ]) },
   { version: "1.21", items: [
   "网站和账号评论搬到新服务器（EdgeOne，域名 hanyu.qcxz.cn），学习进度还在本机，不受影响。",
   "新增个人主页：点首页左上角自己的头像就能进去，换头像还在主页里；主页能看到今天学了多久、连续坚持多少天、最近 7 天每天的学习时长和词数，还有荣誉展板，显示加入本站多少天和已拿到的荣誉。",
@@ -6160,34 +6162,38 @@ function moveRewardCardHTML() {
   } else {
     status = "正在确认到账…";
   }
-  return '<section class="move-reward-card" aria-label="搬站补偿 ' + amount + ' 洛币">' +
+  return '<section class="move-reward-card" aria-label="搬站奖励 ' + amount + ' 洛币">' +
     '<span class="move-reward-coin">' + coinIco(true) + "</span>" +
     '<span style="min-width:0;flex:1">' +
-    '<span class="move-reward-title">搬站补偿 +' + amount + ' 洛币</span>' +
+    '<span class="move-reward-title">搬站奖励 +' + amount + ' 洛币</span>' +
     '<span class="move-reward-text">每账号一次，登录自动到账。</span>' +
     '<span class="move-reward-status" role="status">' + esc(status) + "</span>" +
     "</span></section>";
 }
 /* 两种打开方式共用一个弹窗：
-   - 主页自动弹（没看过当前版）：v1.22 是「搬站公告」，补偿卡
-     在最上面，下面是本次说明，看过不再弹；
-   - 设置「更新公告」手动点开（UI.showUpdateNotice）：补偿卡 +
+   - 主页自动弹（没看过当前版）：v1.22 是「搬站公告」，按
+     搬站新地址→生根发芽→奖励（奖励卡紧跟奖励那条）→感谢祝福
+     的顺序，看过不再弹；
+   - 设置「更新公告」手动点开（UI.showUpdateNotice）：奖励卡 +
      历代更新列表，新到旧，每版版本号 + 更新内容，当前版带徽标。 */
 function updateNoticeHTML() {
   var history = !!UI.showUpdateNotice;
   var title = history ? "更新公告" : "搬站公告 · v" + esc(WEB_VERSION);
   var sub = history
     ? "历代更新，从新到旧。当前版本 v" + esc(WEB_VERSION) + "。"
-    : "搬站完成，新地址 hanyu.qcxz.cn。";
+    : "我们搬站了，新地址 hanyu.qcxz.cn。";
   var body = history
-    ? '<div class="update-history">' + UPDATE_HISTORY.map(function (rel) {
+    ? moveRewardCardHTML() +
+      '<div class="update-history">' + UPDATE_HISTORY.map(function (rel) {
         return '<section class="update-history-rel">' +
           '<h3 class="update-history-ver">v' + esc(rel.version) +
           (rel.version === WEB_VERSION
             ? '<span class="update-history-now">当前版本</span>' : "") +
           "</h3>" + updateNoticeItemsHTML(rel.items) + "</section>";
       }).join("") + "</div>"
-    : updateNoticeItemsHTML(UPDATE_NOTICE_ITEMS);
+    : updateNoticeItemsHTML(UPDATE_NOTICE_ITEMS.slice(0, 2)) +
+      moveRewardCardHTML() +
+      updateNoticeItemsHTML(UPDATE_NOTICE_ITEMS.slice(2));
   return '<div class="modal-back update-notice-back" role="dialog" aria-modal="true" ' +
     'aria-label="' + title + (history ? "，历代更新" : "") +
     '" data-action="close-update-notice-back">' +
@@ -6199,7 +6205,7 @@ function updateNoticeHTML() {
     '<p class="update-notice-sub">' + sub + "</p></span>" +
     '<button type="button" class="update-notice-x" aria-label="关闭更新公告" ' +
     'data-action="close-update-notice">' + icon("x", 22) + "</button></div>" +
-    moveRewardCardHTML() + body +
+    body +
     '<button type="button" class="update-notice-ok" data-action="close-update-notice" ' +
     'aria-label="知道了，关闭更新公告">知道了</button>' +
     "</div></div>";
