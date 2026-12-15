@@ -6,7 +6,8 @@
      package.json                      ->  依赖 @edgeone/pages-blob
    前端同域 POST /api/community，body 为 JSON { action, ... }，
    返回 JSON { ok:true, ... } 或 { ok:false, error:"中文提示", code }。
-   前端代码与旧 KV 版完全一致，不用改。
+   v1.22 起只走新站：旧账号（001/002/003 等）与评论已导入 Blob，
+   原账号原密码直接登录，前端不再回退旧 CloudBase。
 
    ★ 存储用 EdgeOne Blob（免审批、免开通、免绑定）：
      getStore("hanyu-community") 首次调用自动建命名空间，
@@ -22,12 +23,16 @@
      注册认领（防陌生人抢站长），站长密码由部署方用
      MIGRATION_SECRET 走 adminImport 一次性写入（见 README），
      之后正常登录；下一个注册自动 002。
-     评论不编造内容，新站从空开始发（前端仍会合并旧边能
-     读到的旧评论，读不到也不报错挡路）。
+     评论不编造内容；旧评论已由 adminImport 导入的以导入为准。
      若以后拿到旧库导出，adminImport 仍可用（需环境变量
      MIGRATION_SECRET），导入会覆盖未认领的占位账号。
    ★ 数据迁移导入（adminImport）需要环境变量 MIGRATION_SECRET，
      在 Makers 项目环境变量里设置一串长随机值；没设置时导入禁用。
+   ★ 搬站补偿 500 洛币（v1.22）：claimMoveReward 登录后自动领，
+     每账号一次，领取标记 moveReward500 记在账号上（服务端为准，
+     防重复领取）；前端把洛币记进本机后调 ackMoveReward 确认，
+     确认前重复 claim 返回同一笔（repeat:true）由前端本机去重，
+     确认后 claim 只回 already:true，不再发。
 
    Blob 键（命名空间 hanyu-community 内）：
      acct_<编码后的小写ID>      账号（含密码哈希，绝不对外返回）
@@ -57,6 +62,7 @@ const SCRYPT_NEW = { N: 16384, r: 8, p: 1, keylen: 64 };
 const PRESET_AVATARS = ["hanbok", "boy", "sakura-cat", "star-bunny", "panda", "chick"];
 const NICKNAME_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const NICKNAME_MAX_CHANGES = 2;
+const MOVE_REWARD_AMOUNT = 500; /* 搬站补偿：每账号一次，见 claimMoveReward */
 
 /* ---------------- 基础工具 ---------------- */
 const enc = new TextEncoder();
@@ -441,7 +447,7 @@ async function kvGetMany(kv, keys) {
    - 站长占位账号 linluoshui527 / UID 001，无密码预留
      （claimable:true；公开注册同 ID 一律拒绝，防抢站长，
        密码只能由 MIGRATION_SECRET 保护的 adminImport 写入；
-       登录提示尚未开通，不回退旧云端）
+       登录提示尚未开通）
    评论不编造，新站从空开始。已有 meta 时什么都不做，
    不会覆盖已认领/已注册的真实账号。 */
 const SEED_VERSION = 1;
@@ -478,6 +484,7 @@ function publicAccount(acct) {
     nickname: validNickname(acct.nickname) ? String(acct.nickname).trim() : "",
     nicknameChanges: cleanChanges(acct.nicknameChanges || acct.nicknameHistory),
     createdAt: parseTs(acct.createdAt || acct.joinedAt) || 0,
+    moveRewardClaimed: !!(acct.moveReward500 && acct.moveReward500.claimedAt),
   };
 }
 async function loadAccount(kv, username) {
@@ -623,7 +630,6 @@ async function actLogin(kv, data, env, request) {
   }
   const acct = await loadAccount(kv, username);
   if (!acct) {
-    /* 前端据此回退旧 CloudBase（过渡期账号可能还没迁过来） */
     return fail("这个 ID 还没注册，先注册一个吧。", "user_not_found");
   }
   if (acct.claimable && !acct.passwordHash) {
@@ -658,6 +664,76 @@ async function actMe(kv, data) {
   const acct = await requireAuth(kv, data);
   if (!acct) return authFail();
   return json(Object.assign({ ok: true }, publicAccount(acct)));
+}
+
+/* 搬站补偿领取串行锁：同一实例内同一账号的并发 claim 排队执行，
+   免得两个请求同时读到「没领过」各发一笔（Blob 无事务，这里尽力
+   而为；跨实例并发靠前端本机去重 + ack 后服务端 already 兜底）。 */
+const moveRewardLocks = new Map();
+function withMoveRewardLock(username, fn) {
+  const key = String(username || "").toLowerCase();
+  const prev = moveRewardLocks.get(key) || Promise.resolve();
+  const run = prev.then(fn, fn);
+  moveRewardLocks.set(key, run.then(function () {}, function () {}));
+  return run;
+}
+function moveRewardState(acct) {
+  const r = acct && acct.moveReward500;
+  if (!r || typeof r !== "object" || !(Number(r.claimedAt) > 0)) return null;
+  return {
+    amount: Number(r.amount) > 0 ? Math.floor(Number(r.amount)) : MOVE_REWARD_AMOUNT,
+    claimedAt: Number(r.claimedAt),
+    ackedAt: Number(r.ackedAt) > 0 ? Number(r.ackedAt) : 0,
+  };
+}
+/* 领取搬站补偿：登录后前端自动调用，不用手动点。
+   - 没领过：记下领取标记再回 granted:true（先落标记后回包，
+     回包丢了下次 claim 走 repeat，不会多发）；
+   - 领过但前端还没确认到账（ackedAt=0）：回同一笔 repeat:true，
+     前端按本机记录去重，记好后 ack；
+   - 已确认：只回 already:true，永远不再发。 */
+async function actClaimMoveReward(kv, data) {
+  const acct = await requireAuth(kv, data);
+  if (!acct) return authFail();
+  return withMoveRewardLock(acct.username, async function () {
+    const fresh = (await loadAccount(kv, acct.username)) || acct;
+    const state = moveRewardState(fresh);
+    if (state && state.ackedAt) {
+      return json({ ok: true, granted: false, already: true,
+        amount: state.amount, claimedAt: state.claimedAt });
+    }
+    if (state) {
+      return json({ ok: true, granted: true, repeat: true,
+        amount: state.amount, claimId: state.claimedAt,
+        claimedAt: state.claimedAt });
+    }
+    const claimedAt = nowMs();
+    fresh.moveReward500 = {
+      amount: MOVE_REWARD_AMOUNT, claimedAt: claimedAt, ackedAt: 0,
+    };
+    await saveAccount(kv, fresh);
+    return json({ ok: true, granted: true, repeat: false,
+      amount: MOVE_REWARD_AMOUNT, claimId: claimedAt, claimedAt: claimedAt });
+  });
+}
+/* 前端确认洛币已记进本机：确认后 claim 不再回 granted。
+   没领过就 ack 不报错（acked:false），前端忽略即可。 */
+async function actAckMoveReward(kv, data) {
+  const acct = await requireAuth(kv, data);
+  if (!acct) return authFail();
+  return withMoveRewardLock(acct.username, async function () {
+    const fresh = (await loadAccount(kv, acct.username)) || acct;
+    const state = moveRewardState(fresh);
+    if (!state) return json({ ok: true, acked: false });
+    if (!state.ackedAt) {
+      fresh.moveReward500 = {
+        amount: state.amount, claimedAt: state.claimedAt, ackedAt: nowMs(),
+      };
+      await saveAccount(kv, fresh);
+    }
+    return json({ ok: true, acked: true, already: true,
+      amount: state.amount, claimedAt: state.claimedAt });
+  });
 }
 
 async function actListComments(kv, data) {
@@ -882,6 +958,10 @@ async function actAdminImport(kv, data, env) {
       acct.passwordHash = await hashPasswordNew(raw.password);
     }
     delete acct.password; delete acct.claimable; delete acct.seeded;
+    /* 覆盖导入不能把已领的搬站补偿标记冲掉，冲掉就会重复发 500 */
+    if (existing && moveRewardState(existing) && !moveRewardState(acct)) {
+      acct.moveReward500 = existing.moveReward500;
+    }
     if (!acct.uid) acct.uid = await nextUid(kv, username);
     const n = parseInt(acct.uid, 10);
     if (n > maxUid) maxUid = n;
@@ -953,6 +1033,8 @@ const ACTIONS = {
   register: actRegister,
   login: actLogin,
   me: actMe,
+  claimMoveReward: actClaimMoveReward,
+  ackMoveReward: actAckMoveReward,
   listComments: actListComments,
   postComment: actPostComment,
   likeComment: actLikeComment,
@@ -978,7 +1060,7 @@ export async function onRequest(context) {
   if (request.method === "OPTIONS") return json({ ok: true });
   const kv = getBlob(context);
   if (!kv) {
-    return fail("EdgeOne Blob 暂不可用，账号评论暂走旧云端。",
+    return fail("云端暂不可用，请稍后再试。学习功能不受影响，可以先学单词。",
       "blob_unavailable", 503);
   }
   let seeded = false;
@@ -986,7 +1068,7 @@ export async function onRequest(context) {
   if (request.method === "GET") {
     /* 健康检查：部署后打开 /api/community 应看到 blob:true */
     return json({
-      ok: true, service: "community", version: "1.21",
+      ok: true, service: "community", version: "1.22",
       blob: true, store: BLOB_STORE_NAME, seeded: seeded,
     });
   }

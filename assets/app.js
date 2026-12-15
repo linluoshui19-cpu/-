@@ -1,6 +1,7 @@
 "use strict";
 /* 洛水韩语主程序（v1.21 起拆为独立文件 assets/app.js，
-   依赖 assets/data.js 先加载的词库数据） */
+   依赖 assets/data.js 先加载的词库数据；v1.22 搬站补偿公告 +
+   账号评论只走新站，不再回退旧 CloudBase） */
 /* ---------- icons (inline SVG) ---------- */
 var ICON_PATHS = {
   volume: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>',
@@ -43,7 +44,8 @@ var ICON_PATHS = {
   prev: '<polygon points="19 5 9 12 19 19" fill="currentColor" stroke="none"/><line x1="5" y1="5" x2="5" y2="19"/>',
   next: '<polygon points="5 5 15 12 5 19" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19"/>',
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
-  send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>'
+  send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
+  gift: '<rect x="3" y="8" width="18" height="4"/><path d="M12 8v13"/><path d="M5 12v9h14v-9"/><path d="M12 8a3 3 0 1 1 3-3c0 2-3 3-3 3z"/><path d="M12 8a3 3 0 1 0-3-3c0 2 3 3 3 3z"/>'
 };
 var iconCache = {};
 function icon(name, size, filled) {
@@ -2294,17 +2296,18 @@ function spellMineHTML(mine, ko) {
    兑换：18 个虚拟形象，首次免费任选只限最初 4 个基础形象（其余基础 300），新形象每个 1000 洛币。
    装备的形象同时是站在界面底部的桌面小宠物（巡逻蹦跳、摸头喂食、拎起掉落弹跳、答对庆祝、可隐藏）。 */
 var COIN_PER_10_WORDS = 10, COIN_CHECKIN = 50, AVATAR_PRICE = 300, AVATAR_PRICE_NEW = 1000;
+var MOVE_REWARD_AMOUNT = 500; /* 搬站补偿：每账号一次，服务端标记防重复（见 claimMoveReward） */
 function freshCoins(learnedBaseline) {
   var base = Math.max(0, learnedBaseline | 0);
   return { balance: 0, learnedTotal: base, milestonesPaid: Math.floor(base / 10),
-    checkinDates: {}, ledger: [], pending: [] };
+    checkinDates: {}, ledger: [], pending: [], moveRewardClaims: {} };
 }
 function sanitizeCoinGain(arr) {
   if (!Array.isArray(arr)) return [];
   return arr.filter(function (e) { return e && isFinite(e.delta) && e.delta > 0; })
     .map(function (e) {
       return { delta: Math.floor(e.delta),
-        kind: e.kind === "checkin" || e.kind === "review" ? e.kind : "learn",
+        kind: e.kind === "checkin" || e.kind === "review" || e.kind === "move" ? e.kind : "learn",
         note: typeof e.note === "string" ? e.note.slice(0, 60) : "" };
     });
 }
@@ -2333,11 +2336,24 @@ function sanitizeCoins(raw, progress) {
     }).map(function (e) {
       return { at: isFinite(e.at) ? e.at : 0, date: typeof e.date === "string" ? e.date : "",
         delta: Math.floor(e.delta),
-        kind: e.kind === "checkin" || e.kind === "exchange" || e.kind === "review" ? e.kind : "learn",
+        kind: e.kind === "checkin" || e.kind === "exchange" || e.kind === "review" ||
+          e.kind === "move" ? e.kind : "learn",
         note: e.note.slice(0, 60), balance: isFinite(e.balance) ? Math.floor(e.balance) : null };
     }).slice(-300);
   }
   c.pending = sanitizeCoinGain(raw.pending);
+  /* 本机已记过搬站补偿的账号 {小写ID: 领取时间}：服务端确认前
+     重复 claim 靠它去重，同一台设备同一账号绝不记第二笔 */
+  if (raw.moveRewardClaims && typeof raw.moveRewardClaims === "object" &&
+      !Array.isArray(raw.moveRewardClaims)) {
+    Object.keys(raw.moveRewardClaims).slice(0, 50).forEach(function (k) {
+      var name = String(k).trim().toLowerCase();
+      var at = Number(raw.moveRewardClaims[k]);
+      if (/^[a-z][a-z0-9_-]{4,23}$/.test(name) && isFinite(at) && at > 0) {
+        c.moveRewardClaims[name] = Math.floor(at);
+      }
+    });
+  }
   return c;
 }
 function ensureCoins() {
@@ -2746,7 +2762,9 @@ var UI = {
   nicknameDraft: "",     // 个人主页昵称输入框
   nicknameError: "",
   nicknameBusy: false,
-  nicknameSync: ""       // "" | syncing | ok | local（昵称云端同步状态）
+  nicknameSync: "",      // "" | syncing | ok | local（昵称云端同步状态）
+  /* 搬站补偿 500 洛币：idle | checking | granted | already | guest | error */
+  moveReward: { state: "idle", username: "", amount: 500 }
 };
 /* entry-animation flags: render() turns these off when the same task /
    sheet is merely re-rendered (favorite toggle, tab switch, key press),
@@ -2772,17 +2790,31 @@ function settings() { return DB.settings; }
    单文件都小于 20MiB；APK 内 assets 同步同一套文件离线可用）。
    这样还停在旧页面（内嵌旧版本号）的用户会看到提示条，点刷新
    拿到内嵌新版本号的页面后提示条自动消失；若忘了改这里，
-   刷新后还会再弹提示条。本版内嵌 1.21，
-   发版时 version.json 与 APK 版本号同步改成 1.21。
+   刷新后还会再弹提示条。本版内嵌 1.22，
+   发版时 version.json 与 APK 版本号同步改成 1.22。
    ★ 发版时同步改 UPDATE_NOTICE_ITEMS ★：把本次更新说明写进下面
    的常量（和 WEB_VERSION 一起改），并在 UPDATE_HISTORY 最前面
    加一条新版记录；用户更新后第一次打开主页，会先弹出只讲
    当前版的「更新公告 vX」，点「知道了」后记住已看版本，
    同一版本不再弹；设置「更新公告」一栏点开可看历代更新。 */
-var WEB_VERSION = "1.21";
-/* 本次更新说明（v1.21）：随 WEB_VERSION 一起改，逐条写用户能感知的变化 */
+var WEB_VERSION = "1.22";
+/* 本次公告说明（v1.22 搬站公告）：随 WEB_VERSION 一起改。
+   第一项就是补偿本身，弹窗上方还有一张补偿卡显示到账状态
+   （见 moveRewardCardHTML），两处说法保持一致。 */
 var UPDATE_NOTICE_ITEMS = [
-  "网站和账号评论搬到新服务器（EdgeOne，域名 hanyu.mnchen.cn）：站长账号 UID 001 已在新站预留，开通后登录；其他同学请在新站重新注册（UID 从 002 起），评论区也从新站重新开始。学习进度还在本机，不受影响。过渡期旧云端作回退，新站连不上时会自动切回去，不会把你挡在门外。",
+  "搬站补偿：为了弥补搬站期间登录受影响的大家，每人奖励 500 洛币。每个账号只能领一次，登录后自动到账，不用手动领取；还没登录的先用原账号原密码登录，登录成功就自动发。重复登录、换设备登录都不会重复发。",
+  "新站域名是 hanyu.qcxz.cn：以后打开网站、下载和更新都认这个地址，下载页是 hanyu.qcxz.cn/update.html，旧地址不用再记了。",
+  "账号已经全部搬到新站：原来的账号（包括 UID 001、002、003）用原 ID、原密码直接登录，不用重新注册，之前的评论也都在。登录时 ID 要填完整，站长是 linluoshui527，少了 527 就登不进去。",
+  "登录只走新站了：以前新站查不到账号会自动切回旧云端，反而报「连不上云端」把人挡在门外；现在去掉旧回退，登录、注册、评论都只连新站，报错就是新站的真实原因，不再绕一圈。",
+  "学习进度、洛币余额和虚拟形象都存在本机，搬站不受影响；500 洛币到账后在首页洛币和明细里能看到「搬站补偿」这一笔。"
+];
+/* 历代更新（新到旧）：设置「更新公告」点开看这个列表；
+   发版时在最前面加一条，当前版那条直接用上面的
+   UPDATE_NOTICE_ITEMS，保证主页弹窗和列表里写的一致。 */
+var UPDATE_HISTORY = [
+  { version: "1.22", items: UPDATE_NOTICE_ITEMS },
+  { version: "1.21", items: [
+  "网站和账号评论搬到新服务器（EdgeOne，域名 hanyu.qcxz.cn），学习进度还在本机，不受影响。",
   "新增个人主页：点首页左上角自己的头像就能进去，换头像还在主页里；主页能看到今天学了多久、连续坚持多少天、最近 7 天每天的学习时长和词数，还有荣誉展板，显示加入本站多少天和已拿到的荣誉。",
   "新增昵称：以前的账号 ID 只用来登录，个人主页里可以另外起昵称，首页和评论区显示昵称。第一次设置昵称不算次数，之后最近 7 天最多改 2 次，主页里会显示还能改几次。",
   "修复默写、听写判题误判：군인（军人）、국적（国籍）这类明明拼对却被判「拼写不对」的问题排查了——判题以前只做裸字符串比较，系统韩语键盘送进来的分解式或字母式韩文、还没确认完的最后一个音节，都会被误判。现在默写和听写统一先把答案归一化再判：分解式自动组合成音节、字母序列按组字规则拼好，空格、标点和英文大小写（如 COEX몰）不算拼写差别；交卷时也以输入框里实际写的内容为准，不再少算最后一个音节。",
@@ -2790,12 +2822,7 @@ var UPDATE_NOTICE_ITEMS = [
   "默写、听写答错时现在会显示「你写的：…」，写错的音节标红划线，和正确答案对照一眼能看出差在哪（比如 구닌 和 군인），不再只说一句拼写不对。",
   "全词库排查：775 个词用应用内韩语键盘逐词模拟敲了一遍，全部能拼对判对；默写、听写、音节拼图、手写四种输入现在共用同一套判题标准，不会一种判对、另一种判错。",
   "网站文件拆分：以前整个网站挤在一个 63MB 的大文件里，现在拆成多个小文件——发音、背景音乐、图片、样式和程序各自独立，每个文件都不到 2MB。打开页面更快、更新时只换变了的文件，安卓 App 和 iPhone 主屏幕版照常离线能用，功能和学习进度都不受影响。"
-];
-/* 历代更新（新到旧）：设置「更新公告」点开看这个列表；
-   发版时在最前面加一条，当前版那条直接用上面的
-   UPDATE_NOTICE_ITEMS，保证主页弹窗和列表里写的一致。 */
-var UPDATE_HISTORY = [
-  { version: "1.21", items: UPDATE_NOTICE_ITEMS },
+  ] },
   { version: "1.20", items: [
   "修复「明洞」명동 单词发音：原来单独读的那条和例句里的读法对不上，现在直接用例句录音里截出的 명동，点单词和听例句是同一个声音。",
   "顺带排查了全部单词发音和例句的对照：蒙古 몽고、澳大利亚 호주、大学路 대학로、法国 프랑스、俄罗斯 러시아、中国 중국、COEX购物中心这几个地名/国名单独读也和例句不一致，一并换成例句里截出的读法；其余单词逐个核对过，没有发现对不上的。",
@@ -2908,13 +2935,11 @@ function closeUpdateNotice() {
   catch (e) { /* 存不了就靠上面的本次打开内记录 */ }
   render();
 }
-/* v1.21 起整站搬到 EdgeOne + hanyu.mnchen.cn；旧 CloudBase 地址
-   过渡期作回退（新域名还没生效时检查更新照样能查到）。 */
+/* v1.22 起检查更新只查新站，不再回退旧 CloudBase 地址。 */
 var UPDATE_VERSION_URLS = [
-  "https://hanyu.mnchen.cn/version.json",
-  "https://hanyu-danci-d6gyhj9enc6a4bd3e-1560526818.tcloudbaseapp.com/version.json"
+  "https://hanyu.qcxz.cn/version.json"
 ];
-var UPDATE_PAGE_URL = "https://hanyu.mnchen.cn/update.html";
+var UPDATE_PAGE_URL = "https://hanyu.qcxz.cn/update.html";
 function parseVersion(v) {
   var m = String(v == null ? "" : v).match(/\d+(?:\.\d+)*/);
   return m ? m[0].split(".").map(Number) : null;
@@ -4145,39 +4170,26 @@ function settingsHTML() {
   return html;
 }
 
-/* ---------- 账号 / 评论区（EdgeOne 同域 API，旧 CloudBase 过渡回退） ----------
-   v1.21 起账号、评论全搬 EdgeOne Makers 边缘函数 + KV：
-   前端先 POST 同域 /api/community（安卓壳 / 离线文件没有同域时
-   直连 https://hanyu.mnchen.cn/api/community），action 与旧
-   CloudBase 云函数 community 完全一致（register/login 返回
-   token + uid，001 保留给站长；postComment/likeComment/
-   deleteComment/setAvatar/setNickname/adminUsers 等带
-   username + token）。EdgeOne 连不上、KV 还没绑定、或账号还没
-   迁过去（登录回 user_not_found / 旧登录态 token 不认）时，
-   自动回退旧 CloudBase 云函数，过渡期两边都能用；业务错误
-   （ID 已注册、密码不对、昵称改满次数）不回退，避免两边打架。
-   评论列表两边合并去重显示，迁完后旧边自然为空。
+/* ---------- 账号 / 评论区（只走新站 EdgeOne 同域 API） ----------
+   v1.22 起账号、评论只连新站：前端 POST 同域 /api/community
+   （安卓壳 / 离线文件没有同域时直连 https://hanyu.qcxz.cn
+   /api/community）。旧账号与评论已全部导入新站，原 ID 原密码
+   直接登录；旧 CloudBase 回退已去掉——以前新站查不到就切旧边，
+   旧边不认新域名反而报「连不上云端 anon:unreachable」挡人。
+   register/login 返回 token + uid（001 是站长）；postComment/
+   likeComment/deleteComment/setAvatar/setNickname/adminUsers
+   等带 username + token；claimMoveReward/ackMoveReward 是
+   搬站补偿 500 洛币（每账号一次，见 claimMoveReward）。
    注册/登录只填 ID + 密码，不用邮箱。密码校验全在服务端，
    前端不存、不读任何密码哈希。token 存本机 localStorage，
    退出登录清除。安卓 / iPhone / 网页共用同一套账号。
    不进账号/评论页、不登录，学习功能完全不受影响，离线也能学。
    加载或联网失败时如实报错，不假装成功。 */
-var CLOUD_ENV = "hanyu-danci-d6gyhj9enc6a4bd3e";
-/* SDK 3.11.3 已内嵌在本页面里（见主脚本前那段 cloudbase.full.js，
-   官方 static.cloudbase.net 同版本原文件）：安卓 APK 里页面是本地
-   file:// 文件，靠临时从 CDN 下载 SDK 一旦失败就整条注册链断掉，
-   内嵌后不依赖这一步。下面两个地址只是内嵌意外缺失时的兜底，
-   先官方 CDN，再本站托管的同一份文件。 */
-var CLOUD_SDK_URLS = [
-  "https://static.cloudbase.net/cloudbase-js-sdk/3.11.3/cloudbase.full.js",
-  "https://hanyu-danci-d6gyhj9enc6a4bd3e-1560526818.tcloudbaseapp.com/cloudbase.full.js"
-];
 var ACCOUNT_SESSION_KEY = "luoshui-account-session";
 var PROFILE_AVATAR_KEY = "luoshui-profile-avatars"; /* 本机记住每个账号的头像 {username: value} */
 var PROFILE_NICKNAME_KEY = "luoshui-profile-nicknames"; /* 本机记住每个账号的昵称与改名记录 {username:{v,changes,pending}} */
 var FIRST_SEEN_KEY = "luoshui-first-seen-at"; /* 本机首次打开本站的时间（荣誉展板算加入天数兜底） */
 var AUTH = { status: "unknown", username: "", token: "", uid: "", avatar: "", nickname: "", joinedAt: 0 }; // unknown | out | in；username 是登录 ID，只用来登录；nickname 是对外显示的昵称；uid 如 "001"，云函数 register/login 返回；avatar 见 PROFILE_AVATARS 说明
-var cloudPromise = null, cloudCtx = null;
 var commentsLoading = false;
 
 /* 云端时间戳统一成毫秒：数字 / 日期字符串 / {$date} / {seconds} 都认 */
@@ -4590,89 +4602,6 @@ function cloudStageError(stage, e) {
   if (!err.cloudStage) err.cloudStage = stage;
   return err;
 }
-/* 给云端请求加超时：WebView 里请求挂住不回时不能让按钮一直转，
-   超时后走重试 / 报错，错误码里能看出是哪一步超时 */
-function withCloudTimeout(promise, ms, stage) {
-  return new Promise(function (resolve, reject) {
-    var done = false;
-    var timer = setTimeout(function () {
-      if (!done) { done = true; reject(cloudStageError(stage, new Error("timeout"))); }
-    }, ms);
-    Promise.resolve(promise).then(function (v) {
-      if (!done) { done = true; clearTimeout(timer); resolve(v); }
-    }, function (e) {
-      if (!done) { done = true; clearTimeout(timer); reject(cloudStageError(stage, e)); }
-    });
-  });
-}
-function loadCloudSDKFrom(url) {
-  return new Promise(function (resolve, reject) {
-    var done = false;
-    var timer = setTimeout(function () {
-      if (!done) { done = true; reject(new Error("sdk-timeout")); }
-    }, 15000);
-    var script = document.createElement("script");
-    script.src = url;
-    script.async = true;
-    script.onload = function () {
-      if (done) return;
-      done = true; clearTimeout(timer);
-      if (window.cloudbase && window.cloudbase.init) resolve(window.cloudbase);
-      else reject(new Error("sdk-missing"));
-    };
-    script.onerror = function () {
-      if (!done) { done = true; clearTimeout(timer); reject(new Error("sdk-load-failed")); }
-    };
-    document.head.appendChild(script);
-  });
-}
-function loadCloudSDK() {
-  /* 正常路径：SDK 已内嵌，window.cloudbase 直接可用，零下载 */
-  if (window.cloudbase && window.cloudbase.init) return Promise.resolve(window.cloudbase);
-  var chain = Promise.reject(new Error("sdk-missing"));
-  CLOUD_SDK_URLS.forEach(function (url) {
-    chain = chain.catch(function () { return loadCloudSDKFrom(url); });
-  });
-  return chain.catch(function (e) { throw cloudStageError("sdk", e); });
-}
-function ensureCloud() {
-  if (cloudCtx) return Promise.resolve(cloudCtx);
-  if (!cloudPromise) {
-    cloudPromise = loadCloudSDK().then(function (cloudbase) {
-      /* region 必须显式带 ap-shanghai：不带匿名登录会超时（已实测） */
-      var app = cloudbase.init({ env: CLOUD_ENV, region: "ap-shanghai", timeout: 20000 });
-      cloudCtx = { app: app, auth: app.auth(), db: app.database() };
-      return cloudCtx;
-    }).catch(function (e) {
-      cloudPromise = null; /* 失败可重试，不把失败缓存死 */
-      throw cloudStageError("sdk", e);
-    });
-  }
-  return cloudPromise;
-}
-/* 匿名会话在本机存坏了会一直连不上：清掉 SDK 的本机凭证缓存
-   （不动账号登录态 luoshui-account-session），下次重新匿名登录 */
-function clearCloudLocalCache() {
-  try {
-    var keys = [];
-    for (var i = 0; i < localStorage.length; i++) {
-      var k = localStorage.key(i);
-      if (k && k !== ACCOUNT_SESSION_KEY && /cloudbase|credentials_|tcb/i.test(k)) keys.push(k);
-    }
-    keys.forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
-  } catch (e) { /* 本机存取不可用时跳过 */ }
-  cloudCtx = null;
-  cloudPromise = null;
-}
-/* 云端读偶发失败，自动重试几次再报错 */
-function cloudRetry(fn, tries) {
-  tries = tries || 3;
-  return fn().catch(function (e) {
-    if (tries <= 1) throw e;
-    return new Promise(function (r) { setTimeout(r, 700); })
-      .then(function () { return cloudRetry(fn, tries - 1); });
-  });
-}
 /* 简短错误码：阶段 + 云端返回的 code，截图发回来就能定位是哪一步断的 */
 function cloudErrorCode(e) {
   var raw = String((e && (e.code || e.error || e.status)) || "");
@@ -4693,54 +4622,16 @@ function cloudErrText(e, ctx) {
   var desc = String((e && (e.error_description || e.message)) || "");
   var all = code + " " + desc;
   var suffix = "（错误码 " + cloudErrorCode(e) + "）";
-  if (/sdk-|fetch failed|network|Failed to fetch|timeout|other side closed|abort/i.test(all)) {
+  if (/edge-unavailable|fetch failed|network|Failed to fetch|timeout|other side closed|abort/i.test(all)) {
     return "连不上云端" + suffix + "。请确认网络正常后再试一次；学习功能不受影响，可以先学单词。";
   }
   if (/rate|too many|频繁|limit/i.test(all)) {
     return "操作太频繁了，请等一会儿再试。" + suffix;
   }
   if (/ACCESS_DENIED|permission|denied by rego|domain|origin|whitelist|安全域名/i.test(all)) {
-    return "云端还没开通这个来源的访问权限，请稍后再试。" + suffix;
+    return "新站还没开通这个来源的访问权限，请稍后再试。" + suffix;
   }
   return "操作失败" + suffix + (desc && desc.length < 80 ? "：" + desc : "，请联网后重试。");
-}
-/* 先匿名登录，再读评论列表 / 调 community 云函数。
-   匿名登录失败自动重试一次（间隔一下再试），两次都失败才报错。 */
-function signInAnonOnce(ctx) {
-  return withCloudTimeout(ctx.auth.signInAnonymously(), 10000, "anon").then(function (r) {
-    if (r && r.error) throw cloudStageError("anon", r.error);
-    return null;
-  });
-}
-function signInAnonWithRetry(ctx, tries) {
-  tries = tries || 2;
-  return signInAnonOnce(ctx).catch(function (e) {
-    if (tries <= 1) throw e;
-    return new Promise(function (r) { setTimeout(r, 800); })
-      .then(function () { return signInAnonWithRetry(ctx, tries - 1); });
-  });
-}
-function ensureAnon(ctx) {
-  return withCloudTimeout(ctx.auth.getSession(), 4000, "anon").then(function (r) {
-    var session = r && r.data && r.data.session;
-    if (session && session.user) return session.user;
-    return signInAnonWithRetry(ctx);
-  }, function () {
-    /* 查不到现有会话就直接匿名登录（同样失败重试） */
-    return signInAnonWithRetry(ctx);
-  });
-}
-function ensureCloudDb() {
-  return ensureCloud().then(function (ctx) {
-    return ensureAnon(ctx).then(function () { return ctx; });
-  }).catch(function (e) {
-    /* 匿名登录连着失败：多半是本机旧会话存坏了，清缓存换新连接再试一轮 */
-    if (!e || e.cloudStage !== "anon") throw e;
-    clearCloudLocalCache();
-    return ensureCloud().then(function (ctx) {
-      return signInAnonWithRetry(ctx, 1).then(function () { return ctx; });
-    });
-  });
 }
 /* ID 规则与服务端一致：5–24 位，字母开头，可含数字、下划线、连字符 */
 function validAccountId(id) {
@@ -4795,46 +4686,15 @@ function expireSession() {
   AUTH.status = "out"; AUTH.username = ""; AUTH.token = ""; AUTH.uid = ""; AUTH.avatar = ""; AUTH.nickname = ""; AUTH.joinedAt = 0;
   saveAccountSession("", "");
   UI.replyTo = null;
+  UI.moveReward = { state: "guest", username: "", amount: MOVE_REWARD_AMOUNT };
 }
-/* 调旧 CloudBase community 云函数（过渡回退）：先匿名登录
-   （ensureCloudDb 内），再 callFunction。
-   返回 { ok, username, token, error, ... }，ok=false 时抛错如实提示 */
-function callCloudBaseOnce(data) {
-  return ensureCloudDb().then(function (ctx) {
-    return withCloudTimeout(
-      ctx.app.callFunction({ name: "community", data: data }), 15000, "call");
-  }).then(function (r) {
-    var res = r && r.result !== undefined ? r.result : r;
-    if (typeof res === "string") {
-      try { res = JSON.parse(res); } catch (e) { /* 非 JSON 按失败处理 */ }
-    }
-    if (!res || typeof res !== "object" || res.ok === false) {
-      var err = new Error((res && (res.error || res.message)) || "community-failed");
-      err.community = true;
-      err.cloudStage = "call";
-      throw err;
-    }
-    return res;
-  }, function (e) {
-    throw cloudStageError((e && e.cloudStage) || "call", e);
-  });
-}
-function callCloudBase(data) {
-  return callCloudBaseOnce(data).catch(function (e) {
-    /* 业务错误（ID 已注册、密码不对）不重试；网络类失败自动再试一次。
-       注册若第一次其实已成功只是回包丢了，第二次会提示 ID 已注册，
-       直接登录即可，不会把账号弄坏。 */
-    if (e && e.community) throw e;
-    return new Promise(function (r) { setTimeout(r, 900); })
-      .then(function () { return callCloudBaseOnce(data); });
-  });
-}
-
-/* ---------- EdgeOne 同域 community API（v1.21 主路径） ----------
-   网页版走同域 api/community（部署在 hanyu.mnchen.cn 时即
-   /api/community）；安卓壳 file:// / 离线单文件没有同域，
-   直连新域名。两个地址都试过还不行，才回退旧 CloudBase。 */
-var EDGE_API_ORIGIN = "https://hanyu.mnchen.cn";
+/* ---------- 新站 community API（唯一路径） ----------
+   网页版先走同域 api/community（部署在 hanyu.qcxz.cn 时即
+   /api/community）；同域不是我们的接口（旧域名/预览域名）或
+   连不上时，再直连新域名 hanyu.qcxz.cn。安卓壳 file:// /
+   离线单文件没有同域，直接走新域名。两个地址都是新站，
+   不再回退旧 CloudBase。 */
+var EDGE_API_ORIGIN = "https://hanyu.qcxz.cn";
 function edgeApiUrls() {
   var urls = [];
   if (/^https?:$/.test(window.location.protocol)) {
@@ -4870,8 +4730,8 @@ function callEdgeOnce(url, data) {
         biz.community = true; biz.edge = true;
         biz.code = res.code || "";
         biz.cloudStage = "edge";
-        /* KV 没绑定 / 服务端故障：当作新站不可用，走回退 */
-        if (r.status >= 500 || biz.code === "kv_not_bound" ||
+        /* 服务端故障：这个地址先放下，试下一个新站地址 */
+        if (r.status >= 500 || biz.code === "blob_unavailable" ||
             biz.code === "server_error") biz.edgeUnavailable = true;
         throw biz;
       }
@@ -4901,31 +4761,87 @@ function callEdge(data) {
   };
   return attempt(0);
 }
-/* 哪些情况回退旧 CloudBase：
-   - 新站不可用（连不上 / 404 / KV 没绑 / 5xx）：全部回退；
-   - 登录时新站说没这个账号：账号可能还没迁过去，回退旧边登录；
-   - token 不认：本机存的是旧 CloudBase 登录态，回退旧边继续用；
-   - 点赞/删评论时新站说评论不存在：评论可能还在旧边，回退旧边。
-   其余业务错误（ID 已注册、密码不对、昵称次数用完等）以新站为准，
-   不回退，免得两边数据打架。 */
-function shouldFallbackToCloudBase(data, e) {
-  if (!e) return false;
-  if (e.edgeUnavailable) return true;
-  if (!e.community) return false;
-  var code = e.code || "";
-  var msg = String(e.message || "");
-  if (data.action === "login" &&
-      (code === "user_not_found" || /还没注册|not.?found/i.test(msg))) return true;
-  if (code === "token_invalid" || isAuthExpired(e)) return true;
-  if ((data.action === "likeComment" || data.action === "deleteComment" ||
-       data.action === "adminDeleteComment") &&
-      (code === "comment_not_found" || /评论不存在/.test(msg))) return true;
-  return false;
-}
 function callCommunity(data) {
-  return callEdge(data).catch(function (e) {
-    if (!shouldFallbackToCloudBase(data, e)) throw e;
-    return callCloudBase(data);
+  return callEdge(data);
+}
+
+/* ---------- 搬站补偿 500 洛币（每账号一次，自动到账） ----------
+   防重复三层：
+   1. 服务端账号上记领取标记（claimMoveReward 先落标记再回包），
+      确认到账（ackMoveReward）后永远只回 already，不再发；
+   2. 本机 DB.coins.moveRewardClaims 记已入账账号，服务端确认前
+      重复 claim（回包丢失/重开页面）靠它去重，不记第二笔；
+   3. 本次打开内同一账号只 claim 一次（granted/already 后不重查）。
+   没登录不发（公告里说明登录后自动到账）；连不上云端不假发，
+   下次打开/登录自动重试。洛币余额在本机，补偿记进当前设备。 */
+var moveRewardClaimingFor = "";
+function moveRewardLocalClaimed(username) {
+  var claims = ensureCoins().moveRewardClaims || {};
+  return !!claims[String(username || "").trim().toLowerCase()];
+}
+function ackMoveReward(username, token) {
+  callCommunity({ action: "ackMoveReward", username: username, token: token })
+    .catch(function () { /* 确认失败下次 claim 走 repeat，本机去重后再确认 */ });
+}
+function claimMoveReward() {
+  if (AUTH.status !== "in" || !AUTH.token || !AUTH.username) {
+    if (UI.moveReward.state !== "guest") {
+      UI.moveReward = { state: "guest", username: "", amount: MOVE_REWARD_AMOUNT };
+    }
+    return Promise.resolve(false);
+  }
+  var username = AUTH.username, token = AUTH.token;
+  if (moveRewardClaimingFor === username) return Promise.resolve(false);
+  if (UI.moveReward.username === username &&
+      (UI.moveReward.state === "granted" || UI.moveReward.state === "already")) {
+    return Promise.resolve(false);
+  }
+  moveRewardClaimingFor = username;
+  UI.moveReward = { state: "checking", username: username, amount: MOVE_REWARD_AMOUNT };
+  if (shouldShowUpdateNotice()) render();
+  return callCommunity({
+    action: "claimMoveReward", username: username, token: token
+  }).then(function (res) {
+    moveRewardClaimingFor = "";
+    var amount = isFinite(res.amount) && res.amount > 0 && res.amount <= 5000
+      ? Math.floor(res.amount) : MOVE_REWARD_AMOUNT;
+    var stillMe = AUTH.status === "in" && AUTH.username === username;
+    if (res.granted) {
+      if (moveRewardLocalClaimed(username)) {
+        /* 本机已经记过这笔（上次回包/确认丢了）：不重复记，只补确认 */
+        UI.moveReward = { state: "already", username: username, amount: amount };
+        ackMoveReward(username, token);
+        if (stillMe) render();
+        return false;
+      }
+      var c = ensureCoins();
+      if (!c.moveRewardClaims) c.moveRewardClaims = {};
+      c.moveRewardClaims[username.trim().toLowerCase()] =
+        Number(res.claimId) > 0 ? Math.floor(Number(res.claimId)) : Date.now();
+      grantCoins(amount, "move", "搬站补偿（每账号一次）", true);
+      UI.moveReward = { state: "granted", username: username, amount: amount };
+      ackMoveReward(username, token);
+      if (stillMe) {
+        render();
+        notice("搬站补偿 +" + amount + " 洛币已到账，余额 " + coinBalance() +
+          "。每个账号只能领一次。");
+      }
+      return true;
+    }
+    UI.moveReward = { state: "already", username: username, amount: amount };
+    if (stillMe) render();
+    return false;
+  }).catch(function (e) {
+    moveRewardClaimingFor = "";
+    if (isAuthExpired(e)) {
+      /* 本机存的是旧登录态：清掉重新登录，登录成功自动再领 */
+      expireSession();
+      render();
+      return false;
+    }
+    UI.moveReward = { state: "error", username: username, amount: MOVE_REWARD_AMOUNT };
+    if (shouldShowUpdateNotice()) render();
+    return false;
   });
 }
 function submitAuth() {
@@ -5020,6 +4936,7 @@ function submitAuth() {
       unifyCommentUid(AUTH.username, AUTH.uid);
       loadUsersList();
       refreshUidFromCloud(true);
+      claimMoveReward(); /* 搬站补偿：登录/注册成功自动到账，每账号一次 */
     }).catch(function (e) {
       UI.authBusy = false;
       UI.authError = cloudErrText(e, mode);
@@ -5029,6 +4946,7 @@ function submitAuth() {
 function logoutAccount() {
   AUTH.status = "out"; AUTH.username = ""; AUTH.token = ""; AUTH.uid = ""; AUTH.avatar = ""; AUTH.nickname = ""; AUTH.joinedAt = 0;
   UI.avatarSync = ""; UI.nicknameSync = ""; UI.nicknameDraft = ""; UI.nicknameError = "";
+  UI.moveReward = { state: "guest", username: "", amount: MOVE_REWARD_AMOUNT };
   saveAccountSession("", "");
   UI.replyTo = null;
   render();
@@ -5098,11 +5016,9 @@ function loadUsersList() {
   if (UI.commentsState === "idle") return loadComments();
   return Promise.resolve();
 }
-/* 评论列表（v1.21）：先拉 EdgeOne /api/community 的 listComments，
-   再拉旧 CloudBase comments 集合，两边合并去重（新站优先）。
-   过渡期评论可能一半在新站一半在旧边，合并后一条不丢；
-   迁完后旧边为空，等于只走新站。一边失败用另一边，
-   两边都失败才如实报错。 */
+/* 评论列表（v1.22 只走新站）：拉 /api/community 的 listComments，
+   本机整理去重、补齐头像昵称 UID。旧评论已导入新站，
+   不再合并旧 CloudBase。拉不到如实报错。 */
 function normalizeCommentDocs(docs) {
   var likes = docs.filter(function (d) { return d && d.kind === "like"; })
     .map(function (d) {
@@ -5139,11 +5055,11 @@ function normalizeCommentDocs(docs) {
   }).filter(function (d) { return d._id; });
   return { comments: comments, likes: likes };
 }
-function mergeCommentDocs(edgeDocs, cloudDocs) {
-  var edge = normalizeCommentDocs(edgeDocs || []);
-  var cloud = normalizeCommentDocs(cloudDocs || []);
+function mergeCommentDocs(docs) {
+  var edge = normalizeCommentDocs(docs || []);
+  var cloud = { comments: [], likes: [] };
   var byId = {}, comments = [];
-  /* 新站优先：同 ID 评论以 EdgeOne 那份为准 */
+  /* 同 ID 评论只留一份 */
   edge.comments.concat(cloud.comments).forEach(function (c) {
     if (byId[c._id]) return;
     byId[c._id] = c;
@@ -5194,33 +5110,14 @@ function loadEdgeCommentDocs() {
     return (res.comments || []).concat(res.likes || []);
   });
 }
-function loadCloudCommentDocs() {
-  return ensureCloudDb().then(function (ctx) {
-    /* 旧边评论列表直读 comments 集合（所有人可读）；
-       orderBy 在云端偶发失败，改拉一批回来本机排序 */
-    return cloudRetry(function () {
-      return ctx.db.collection("comments").limit(200).get();
-    });
-  }).then(function (r) { return r.data || []; });
-}
 function loadComments() {
   if (commentsLoading) return Promise.resolve();
   commentsLoading = true;
   if (UI.commentsState !== "ready") UI.commentsState = "loading";
   UI.commentsError = "";
   if (UI.view === "comments") render();
-  var edgeDocs = null, cloudDocs = null, edgeError = null, cloudError = null;
   return loadEdgeCommentDocs().then(function (docs) {
-    edgeDocs = docs;
-  }, function (e) { edgeError = e; }).then(function () {
-    return loadCloudCommentDocs().then(function (docs) {
-      cloudDocs = docs;
-    }, function (e) { cloudError = e; });
-  }).then(function () {
-    if (!edgeDocs && !cloudDocs) {
-      throw cloudError || edgeError || new Error("comments-failed");
-    }
-    var merged = mergeCommentDocs(edgeDocs, cloudDocs);
+    var merged = mergeCommentDocs(docs);
     UI.comments = merged.comments;
     UI.commentLikes = merged.likes;
     UI.commentsState = "ready";
@@ -6230,16 +6127,46 @@ function updateNoticeItemsHTML(items) {
       "<span>" + esc(item) + "</span></li>";
   }).join("") + "</ul>";
 }
+/* 搬站补偿卡：公告弹窗顶部，说明 500 洛币怎么发 + 当前账号
+   到账状态（已到账/已领过/确认中/未登录/没连上）。状态来自
+   UI.moveReward，claimMoveReward 更新后重渲染这里。 */
+function moveRewardCardHTML() {
+  var r = UI.moveReward || { state: "idle", amount: MOVE_REWARD_AMOUNT };
+  var amount = r.amount || MOVE_REWARD_AMOUNT;
+  var status;
+  if (AUTH.status !== "in" || !AUTH.token) {
+    status = "你还没登录：用原账号原密码登录后，" + amount +
+      " 洛币自动到账，不用重新注册，也不用手动领取。";
+  } else if (r.state === "granted" && r.username === AUTH.username) {
+    status = "已到账：+" + amount + " 洛币，当前余额 " + coinBalance() +
+      "。明细里能看到「搬站补偿」这一笔。";
+  } else if (r.state === "already" && r.username === AUTH.username) {
+    status = "这个账号已经领过了（每账号一次），不会重复发。";
+  } else if (r.state === "error" && r.username === AUTH.username) {
+    status = "这次没连上云端确认到账，先不假发；联网后重新打开或重新登录，会自动补发，不会重复发。";
+  } else {
+    status = "正在确认到账…登录状态下会自动发，不用手动领取。";
+  }
+  return '<section class="move-reward-card" aria-label="搬站补偿 ' + amount + ' 洛币">' +
+    '<span class="move-reward-coin">' + coinIco(true) + "</span>" +
+    '<span style="min-width:0;flex:1">' +
+    '<span class="move-reward-title">搬站补偿 +' + amount + " 洛币</span>" +
+    '<span class="move-reward-text">为了弥补搬站期间登录受影响的大家，每人奖励 ' +
+    amount + " 洛币。每个账号只能领一次，登录后自动到账。</span>" +
+    '<span class="move-reward-status" role="status">' + esc(status) + "</span>" +
+    "</span></section>";
+}
 /* 两种打开方式共用一个弹窗：
-   - 主页自动弹（没看过当前版）：只讲当前版 vX，看过不再弹；
-   - 设置「更新公告」手动点开（UI.showUpdateNotice）：历代更新
-     列表，新到旧，每版版本号 + 更新内容，当前版带徽标。 */
+   - 主页自动弹（没看过当前版）：v1.22 是「搬站公告」，补偿卡
+     在最上面，下面是本次说明，看过不再弹；
+   - 设置「更新公告」手动点开（UI.showUpdateNotice）：补偿卡 +
+     历代更新列表，新到旧，每版版本号 + 更新内容，当前版带徽标。 */
 function updateNoticeHTML() {
   var history = !!UI.showUpdateNotice;
-  var title = history ? "更新公告" : "更新公告 v" + esc(WEB_VERSION);
+  var title = history ? "更新公告" : "搬站公告 · v" + esc(WEB_VERSION);
   var sub = history
     ? "历代更新，从新到旧。当前版本 v" + esc(WEB_VERSION) + "。"
-    : "这次更新了这些，点「知道了」开始学习。";
+    : "网站搬好了，补偿和这次的变化都在这里，点「知道了」开始学习。";
   var body = history
     ? '<div class="update-history">' + UPDATE_HISTORY.map(function (rel) {
         return '<section class="update-history-rel">' +
@@ -6255,12 +6182,12 @@ function updateNoticeHTML() {
     '<div class="sheet update-notice-sheet' + (history ? " update-history-sheet" : "") +
     (animUpdateNotice ? " animate-sheet" : "") + '" data-stop="1">' +
     '<div class="update-notice-head">' +
-    '<span class="update-notice-badge">' + icon("refresh", 22) + "</span>" +
+    '<span class="update-notice-badge">' + icon(history ? "refresh" : "gift", 22) + "</span>" +
     '<span style="min-width:0"><h2>' + title + "</h2>" +
     '<p class="update-notice-sub">' + sub + "</p></span>" +
     '<button type="button" class="update-notice-x" aria-label="关闭更新公告" ' +
     'data-action="close-update-notice">' + icon("x", 22) + "</button></div>" +
-    body +
+    moveRewardCardHTML() + body +
     '<button type="button" class="update-notice-ok" data-action="close-update-notice" ' +
     'aria-label="知道了，关闭更新公告">知道了</button>' +
     "</div></div>";
@@ -8659,7 +8586,7 @@ function downloadBlob(blob, filename) {
    路径引用）；导出单文件离线版时把这些文件读回来内联进导出的 HTML，
    再把发音/图片/音乐换成 data URL，导出文件照常一个文件离线能学。 */
 var CODE_PATHS = ["assets/native-bridge.js", "assets/app.css", "assets/cover.js",
-  "assets/cloudbase-sdk.js", "assets/data.js", "assets/app.js"];
+  "assets/data.js", "assets/app.js"];
 function exportStandalone() {
   if (UI.exporting) return;
   UI.exporting = true;
@@ -9190,7 +9117,10 @@ function handleAction(action, el) {
     case "reset-ask": UI.confirmReset = true; render(); break;
     case "reset-cancel": UI.confirmReset = false; render(); break;
     case "reset-confirm":
-      DB.progress = {}; DB.studyDays = {}; DB.phraseFavs = []; DB.coins = freshCoins(0);
+      DB.progress = {}; DB.studyDays = {}; DB.phraseFavs = [];
+      var keptMoveClaims = ensureCoins().moveRewardClaims || {};
+      DB.coins = freshCoins(0);
+      DB.coins.moveRewardClaims = keptMoveClaims; /* 清空进度不重发搬站补偿 */
       DB.avatars = freshAvatars(); UI.showCoins = false; UI.avatarConfirm = null;
       persist();
       clearSessionState();
@@ -9208,7 +9138,10 @@ function handleAction(action, el) {
       }
       break;
     case "ios-install-close": dismissIosInstall(); break;
-    case "open-update-notice": UI.showUpdateNotice = true; render(); break;
+    case "open-update-notice":
+      UI.showUpdateNotice = true; render();
+      claimMoveReward(); /* 打开公告顺带确认补偿到账状态 */
+      break;
     case "close-update-notice": closeUpdateNotice(); break;
     case "close-update-notice-back":
       if (el === eventTarget) closeUpdateNotice();
@@ -9718,13 +9651,13 @@ function initOfflineCache() {
   if ("caches" in window) {
     var warm = ["./index.html", "assets/manifest.webmanifest", "assets/cover.webp",
       "assets/app.css", "assets/native-bridge.js", "assets/cover.js",
-      "assets/cloudbase-sdk.js", "assets/data.js", "assets/app.js",
+      "assets/data.js", "assets/app.js",
       "assets/apple-touch-icon.png", "assets/icon-192.png", "assets/icon-512.png",
       "assets/ko-fix-myeongdong.mp3", "assets/ko-fix-monggo.mp3",
       "assets/ko-fix-hoju.mp3", "assets/ko-fix-daehangno.mp3",
       "assets/ko-fix-peurangseu.mp3", "assets/ko-fix-reosia.mp3",
       "assets/ko-fix-jungguk.mp3", "assets/ko-fix-coex.mp3"];
-    window.caches.open("hanyu-pwa-v6").then(function (c) {
+    window.caches.open("hanyu-pwa-v7").then(function (c) {
       warm.forEach(function (u) { c.add(u).catch(function () {}); });
     }).catch(function () {});
   }
@@ -9764,6 +9697,7 @@ document.addEventListener("visibilitychange", function () {
     /* iPhone 主屏幕版常驻后台不重载页面：切回来时再静默查一次新版 */
     silentCheckWebUpdate();
     refreshUidFromCloud();
+    if (UI.moveReward.state === "error") claimMoveReward();
   }
 });
 /* 点按/按键/聚焦都刷新学习计时的活跃时间 */
@@ -9784,10 +9718,17 @@ initOfflineCache();
 /* 读回导入的本地音乐（IndexedDB），读完若已点按过页面就接着播 */
 bgmLoadImported();
 /* 上次登录过就稍后联网核对登录态，首页头像旁的 ID 以云端为准；
-   没登录过不加载云端 SDK，学习和离线使用完全不受影响 */
-if (cachedAccountId()) setTimeout(refreshAuth, 2500);
+   没登录过不连云端，学习和离线使用完全不受影响。
+   已登录的顺带自动领搬站补偿（每账号一次，领过自动跳过）。 */
+if (cachedAccountId()) setTimeout(function () {
+  refreshAuth();
+  claimMoveReward();
+}, 900);
 /* 打开时静默查新版（稍等首屏/封面，不抢带宽）；有新版才出顶部提示条 */
 setTimeout(silentCheckWebUpdate, 600);
 window.addEventListener("pageshow", function (e) {
-  if (e.persisted) { silentCheckWebUpdate(); refreshUidFromCloud(); }
+  if (e.persisted) {
+    silentCheckWebUpdate(); refreshUidFromCloud();
+    if (UI.moveReward.state === "error") claimMoveReward();
+  }
 });

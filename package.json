@@ -1,6 +1,6 @@
 {
   "name": "luoshui-hanyu",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "private": true,
   "type": "module",
   "description": "洛水韩语 · EdgeOne Makers 整站（静态页 + cloud-functions/api/community Blob 账号评论）",

@@ -671,6 +671,18 @@ html[data-bg-tone="dark"] .grammar-speak:hover{background:rgba(255,255,255,.18);
   border-radius:999px;background:#e86a17;color:#fff;font-size:1.0625rem;font-weight:800;
   box-shadow:0 5px 14px rgba(232,106,23,.28);}
 .update-notice-ok:active{opacity:.85;}
+/* 搬站补偿卡（公告弹窗顶部）：金币色底，状态行单独一行 */
+.move-reward-card{display:flex;align-items:flex-start;gap:.75rem;margin-top:1.125rem;
+  border-radius:1rem;padding:.9375rem 1rem;background:rgba(255,150,0,.13);
+  box-shadow:inset 0 0 0 1px rgba(232,147,12,.35);}
+.move-reward-coin{flex-shrink:0;margin-top:.125rem;}
+.move-reward-coin .coin-ico.lg{width:34px;height:34px;font-size:17px;}
+.move-reward-title{display:block;font-size:1.0625rem;font-weight:800;color:#b45309;line-height:1.4;}
+.move-reward-text{display:block;margin-top:.25rem;font-size:.875rem;line-height:1.65;color:var(--text);}
+.move-reward-status{display:block;margin-top:.5rem;font-size:.875rem;font-weight:700;line-height:1.6;color:#b45309;}
+@media (prefers-color-scheme:dark){
+  .move-reward-title,.move-reward-status{color:#fbbf24;}
+}
 /* 设置「更新公告」点开的历代更新列表（新到旧，当前版带徽标） */
 .update-history-sheet{max-width:28rem;}
 .update-history{margin-top:.375rem;}

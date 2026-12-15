@@ -1,13 +1,13 @@
 /* 安卓 APK 原生桥代理（v1.21 起拆为独立文件 assets/native-bridge.js，
-   仍须在 CloudBase SDK 之前加载，index.html 里排在最前） */
-/* 安卓 APK 云端请求原生桥代理（必须在 CloudBase SDK 之前执行，
-   SDK 加载时会捕获当时的 window.fetch，callFunction / 数据库请求
-   则走 XMLHttpRequest，两条路都要代理）：
-   APK 里页面是 file:// 本地文件，云端网关按安全域名白名单放行，
-   file:// 来源的匿名登录会被 403。APK 壳注入 window.NativeHttp
-   原生桥后，云端相关域名的 fetch 与 XMLHttpRequest 改走原生网络
-   （不带 file:// 来源），响应再包装成标准 Response / XHR 常用接口
-   给 SDK；请求头（含 SDK 加的 x-device-id 等）与响应头原样透传。
+   index.html 里排在最前，须在主程序之前加载） */
+/* 安卓 APK 新站请求原生桥代理（必须在主程序之前执行）：
+   APK 里页面是 file:// 本地文件，账号/评论请求直连新站
+   https://hanyu.qcxz.cn/api/community。APK 壳注入
+   window.NativeHttp 原生桥后，新站域名的 fetch 与
+   XMLHttpRequest 改走原生网络（不带 file:// 来源，免得
+   WebView 跨域拦截），响应再包装成标准 Response / XHR 常用
+   接口给主程序；请求头与响应头原样透传。v1.22 起只代理
+   新站域名，旧 CloudBase 域名不再代理（已无回退）。
    没有原生桥（iPhone 网页版 / 浏览器）时完全走原 fetch / 原 XHR，
    行为不变；桥是否可用在每次请求时现查，壳晚注入也能生效。
    桥协议：NativeHttp.request(id, method, url, headersJson, bodyString)，
@@ -20,24 +20,22 @@
   var originalFetch = window.fetch;
   var pending = {};
   var seq = 0;
-  /* 云端相关域名：网关、托管、静态 SDK，以及匿名登录 / 云函数 /
-     数据库实际走的 tcb-api.tencentcloudapi.com（SDK 内拼的 auth 与
-     CLOUD_API 端点都在这个域名下，漏掉它匿名登录还是会被拦） */
-  var CLOUD_HOST_RE = /(^|\.)(cloudbase\.net|tcloudbase\.com|tcloudbaseapp\.com|tcloudbasegateway\.com|tcloudbasegateway\.woa\.com|tcb-api\.tencentcloudapi\.com)$/i;
+  /* 只代理新站域名（账号/评论 API 与检查更新都在 hanyu.qcxz.cn） */
+  var SITE_HOST_RE = /^hanyu\.qcxz\.cn$/i;
 
   function bridge() {
     var b = window.NativeHttp;
     return b && typeof b.request === "function" ? b : null;
   }
-  function resolveCloudUrl(rawUrl) {
+  function resolveSiteUrl(rawUrl) {
     if (!rawUrl) return null;
     var url = String(rawUrl);
     if (url.indexOf("//") === 0) url = "https:" + url;
     var parsed;
     try { parsed = new URL(url, window.location.href); } catch (e) { return null; }
-    if (!CLOUD_HOST_RE.test(parsed.hostname || "")) return null;
+    if (!SITE_HOST_RE.test(parsed.hostname || "")) return null;
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      /* file:// 页面里协议相对地址会被解析成 file://host，云端一律 https */
+      /* file:// 页面里协议相对地址会被解析成 file://host，新站一律 https */
       parsed.protocol = "https:";
     }
     return parsed.href;
@@ -194,7 +192,7 @@
       typeof input.url === "string" && typeof input.method === "string";
     var rawUrl = isRequest ? input.url
       : (input && typeof input.href === "string" ? input.href : String(input));
-    var url = resolveCloudUrl(rawUrl);
+    var url = resolveSiteUrl(rawUrl);
     if (!url) return originalFetch.apply(window, arguments);
     init = init || {};
     var method = String(init.method || (isRequest ? input.method : "GET") || "GET").toUpperCase();
@@ -222,11 +220,11 @@
   };
 
   /* ---------- XMLHttpRequest 原生桥代理 ----------
-     SDK 的 callFunction / 数据库走 XHR（new XMLHttpRequest、open、
+     主程序的请求也可能走 XHR（new XMLHttpRequest、open、
      setRequestHeader、onreadystatechange 看 readyState 4、
      getAllResponseHeaders、status、responseText、abort、timeout、
      upload 进度监听）。这里换一个模拟常用接口的 XHR：send 时现查
-     原生桥，云端域名且 body 能转字符串的走桥，其余（无桥、非云端、
+     原生桥，新站域名且 body 能转字符串的走桥，其余（无桥、非新站、
      FormData / document 等桥传不了的）原样委托给真 XHR 并转发
      属性与事件，行为与原来一致。 */
   if (window.XMLHttpRequest) {
@@ -319,7 +317,7 @@
     NativeHttpXHR.prototype._resetRequest = function () {
       this._method = "";
       this._rawUrl = "";
-      this._cloudUrl = null;
+      this._siteUrl = null;
       this._async = true;
       this._headers = {};
       this._responseHeaderList = null;
@@ -339,7 +337,7 @@
       this._resetRequest();
       this._method = String(method || "GET").toUpperCase();
       this._rawUrl = String(url == null ? "" : url);
-      this._cloudUrl = resolveCloudUrl(this._rawUrl);
+      this._siteUrl = resolveSiteUrl(this._rawUrl);
       this._async = async === undefined ? true : !!async;
       this.readyState = 1;
       this.status = 0;
@@ -400,7 +398,7 @@
         this.status = code;
         this.statusText = STATUS_TEXT[code] || "";
         this._responseHeaderList = parseResponseHeaderList(headersJson);
-        this.responseURL = this._cloudUrl || this._rawUrl;
+        this.responseURL = this._siteUrl || this._rawUrl;
         this.responseText = text;
         if (this.responseType === "json") {
           try { this.response = text ? JSON.parse(text) : null; }
@@ -440,14 +438,14 @@
       if (this._sent && !this._settled) {
         this._finishFromBridge("abort", 0, null, "");
       } else if (this.readyState === 1 && !this._sent) {
-        /* SDK 可能在 send 前因 signal 已中止先 abort、随后仍 send：
+        /* 调用方可能在 send 前因 signal 已中止先 abort、随后仍 send：
            记下标记，send 时按中止收尾，不让它真的发出去 */
         this._abortedPreSend = true;
         this.readyState = 0;
       }
     };
-    /* 无桥 / 非云端 / 桥传不了时委托真 XHR：回放 open 之后攒下的
-       设置，属性与事件实时同步回本对象，SDK 读到的与原来一致 */
+    /* 无桥 / 非新站 / 桥传不了时委托真 XHR：回放 open 之后攒下的
+       设置，属性与事件实时同步回本对象，读到的与原来一致 */
     NativeHttpXHR.prototype._sendViaRealXHR = function (body) {
       var self = this;
       var real = new OriginalXHR();
@@ -504,10 +502,10 @@
       }
       this._sent = true;
       var bodyPromise = bodyToString(body);
-      var useBridge = !!(bridge() && this._cloudUrl && this._async &&
+      var useBridge = !!(bridge() && this._siteUrl && this._async &&
         bodyPromise && this.responseType !== "document");
       if (!useBridge) { this._sendViaRealXHR(body); return; }
-      /* 与原生一致的默认 Content-Type（SDK 通常自己带，这里兜底） */
+      /* 与原生一致的默认 Content-Type（调用方通常自己带，这里兜底） */
       if (!hasHeader(this._headers, "content-type")) {
         if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) {
           this._headers["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8";
@@ -534,7 +532,7 @@
           }
         };
         try {
-          bridge().request(id, self._method, self._cloudUrl,
+          bridge().request(id, self._method, self._siteUrl,
             JSON.stringify(self._headers),
             self._method === "GET" || self._method === "HEAD" ? "" : bodyText);
         } catch (e) {

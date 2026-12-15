@@ -4,13 +4,12 @@
    Service-Worker-Allowed: / 头）；若把整个站点自托管，把本文件移到
    站点根目录并把注册路径改成 sw.js，即可获得完整离线能力。
    注册失败时页面还会用 Cache API 预缓存同一批文件兜底。 */
-var CACHE = "hanyu-pwa-v6";
+var CACHE = "hanyu-pwa-v7";
 var PRECACHE = [
   "../index.html",
   "app.css",
   "native-bridge.js",
   "cover.js",
-  "cloudbase-sdk.js",
   "data.js",
   "app.js",
   "manifest.webmanifest",

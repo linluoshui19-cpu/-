@@ -10,11 +10,11 @@
 <!-- v1.21 起拆为多文件：index.html 只留页面壳，代码/样式/词库/发音/
      音乐/图片都在 assets/ 独立文件里用相对路径引用，每文件 <20MiB，
      GitHub / EdgeOne / iPhone 部署整套多文件，APK 内 assets 同步同一套
-     离线可用。账号/评论走同域 /api/community（EdgeOne 云函数+Blob，
-     免审批免绑定，源码在 assets/edgeone/cloud-functions/api/community.js，
-     打包整站 zip 时放到根目录 cloud-functions/api/ 并带 package.json），
-     旧 CloudBase SDK 保留作过渡回退。加载顺序不能换：原生桥 → 样式 →
-     封面 → CloudBase SDK → 词库数据 → 主程序。 -->
+     离线可用。账号/评论只走新站同域 /api/community（EdgeOne 云函数
+     +Blob，免审批免绑定，源码在 assets/edgeone/cloud-functions/api/
+     community.js，打包整站 zip 时放到根目录 cloud-functions/api/ 并带
+     package.json）；v1.22 起去掉旧 CloudBase SDK 与回退。
+     加载顺序不能换：原生桥 → 样式 → 封面 → 词库数据 → 主程序。 -->
 <script src="assets/native-bridge.js"></script>
 <!-- PWA / iPhone 添加到主屏幕：全屏、한 图标、启动图 -->
 <link rel="manifest" href="assets/manifest.webmanifest" />
@@ -44,7 +44,6 @@
 <body>
 <script src="assets/cover.js"></script>
 <div id="app"></div>
-<script src="assets/cloudbase-sdk.js"></script>
 <script src="assets/data.js"></script>
 <script src="assets/app.js"></script>
 </body>
