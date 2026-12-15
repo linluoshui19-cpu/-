@@ -1,10 +1,24 @@
-# 洛水韩语 v1.22 · EdgeOne 部署说明（Blob 版，只走新站）
+# 洛水韩语 v1.23 · EdgeOne 部署说明（Blob 版，只走新站）
 
 整站（页面 + 账号/评论云数据库）搬到 EdgeOne Makers
 （GitHub 仓库 + EdgeOne 部署，域名 hanyu.qcxz.cn）。
 账号评论存储用 **EdgeOne Blob**：免审批、免开通、免绑定，
 `getStore("hanyu-community")` 首次调用自动建命名空间，
 不用等 KV 审批。
+
+**v1.23 变化**
+
+- 修复安卓 App 里背景音乐播不出（点播放弹「背景音乐没能播放，
+  先停下了」）：App 里页面是 file:///android_asset/ 本地文件，
+  WebView 不许 file:// 页面 fetch 读本地音乐文件，v1.21 拆多文件
+  后内置曲目从内嵌 data URI 变成相对路径，fetch 全被拦、12 首
+  逐首判失败。v1.23 起 file:// 下内置曲目改用 <audio> 元素直读
+  本地 mp3，fetch 读字节失败也退到元素直读不再整表判死；
+  网站/iPhone 仍走 WebAudio 解码播放。APK 须用本版 assets 重打
+  （versionName 1.23 / versionCode 25）并重新分片上传，装新版
+  App 才修好；只部署网站 zip 修的是网页版。
+- 更新公告改为 v1.23 背景音乐修复说明；搬站奖励 500 洛币
+  规则不变（每账号一次，登录自动到账），公告下方奖励卡保留。
 
 **v1.22 变化**
 
@@ -26,7 +40,7 @@
   设置「答错震动」可开关，默认开；安卓可用，iPhone 网页版不支持。
   APK 壳打包时须带 `android.permission.VIBRATE` 权限才会震。
 
-## 整站 zip 结构（han-yu-site-edgeone-v1.22.zip）
+## 整站 zip 结构（han-yu-site-edgeone-v1.23.zip）
 
 ```
 index.html                        页面壳
@@ -34,7 +48,7 @@ assets/…                          样式/程序/词库/发音/音乐/图片（
 cloud-functions/api/community.js  账号/评论 API -> /api/community（Node 云函数 + Blob SDK）
 cloud-functions/api/download.js   APK 下载 -> /api/download（Blob 分片流式拼回）
 package.json                      依赖 @edgeone/pages-blob（部署时自动安装）
-version.json                      v1.22（versionCode 24），apkUrl 指 /api/download
+version.json                      v1.23（versionCode 25），apkUrl 指 /api/download
 update.html                       更新下载页，下载按钮直连 /api/download
 upload-apk.mjs                    APK 分片上传脚本（本机跑，不参与部署运行）
 README-EdgeOne部署.md             本文件
@@ -57,7 +71,7 @@ version.json 的 `apkUrl` 与 update.html 下载按钮都指它，
    并能打开。不用开通 KV、不用绑变量、
    不用设任何环境变量（adminImport 才需要，见下）。
 2. **健康检查**：浏览器打开 `https://hanyu.qcxz.cn/api/community`，
-   应看到 `{"ok":true,"service":"community","version":"1.22","blob":true,...}`。
+   应看到 `{"ok":true,"service":"community","version":"1.23","blob":true,...}`。
 3. 用原账号登录验证：站长 `linluoshui527`（UID 001，ID 要填完整，
    少了 527 登不进去）、002、003 原密码都能登；登录后主页弹
    搬站公告，补偿卡显示「已到账 +500」；退出重登不再发，
@@ -86,7 +100,7 @@ Range 断点续传。上传接口用密钥保护，别人传不了、改不了�
 
    ```bash
    DOWNLOAD_UPLOAD_SECRET=你的密钥 node upload-apk.mjs 洛水韩语.apk \
-     --version-name 1.22 --version-code 24
+     --version-name 1.23 --version-code 25
    ```
 
    每片失败自动重试 3 次；中途断了重跑即可（同序号分片覆盖）。

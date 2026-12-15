@@ -1,7 +1,8 @@
 "use strict";
 /* 洛水韩语主程序（v1.21 起拆为独立文件 assets/app.js，
-   依赖 assets/data.js 先加载的词库数据；v1.22 搬站补偿公告 +
-   账号评论只走新站，不再回退旧 CloudBase） */
+   依赖 assets/data.js 先加载的词库数据；v1.23 修复安卓 App 里
+   背景音乐播不出：file:// 页面 fetch 本地音乐会被 WebView 拦，
+   内置曲目在 App 里改走 <audio> 元素直读本地文件） */
 /* ---------- icons (inline SVG) ---------- */
 var ICON_PATHS = {
   volume: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>',
@@ -248,13 +249,19 @@ function playFx(correct) {
    单曲循环 / 自然切换（播完自动下一首，列表循环）、响度可调、
    上一首/下一首。浏览器不让自动播放，第一次点按后才开始；
    读单词发音时自动压低音量，读完恢复。
-   内置曲目走 WebAudio 解码播放（和单词发音同一条路）：打包版/APK 里
-   曲目是整段内嵌的大 data URI，直接塞给 <audio> 元素在安卓 WebView
-   里解不开（显示播放中却报错、没声音）；先把字节取出来
-   decodeAudioData 成 AudioBuffer 再播，离线也能播。只缓存当前一首的
-   解码结果控制内存，暂停记住位置、切歌重新解码。导入的本地音乐本来
-   就是 Blob URL 且文件可能很大，继续用 <audio> 元素播，不整首解码。
-   内置曲目解码失败时退到 Blob URL 元素播，再不行才提示并切下一首。 */
+   内置曲目分两条路（v1.23 修）：网站/iPhone（http/https）走 WebAudio
+   解码播放，先把字节取出来 decodeAudioData 成 AudioBuffer 再播，
+   只缓存当前一首的解码结果控制内存，暂停记住位置、切歌重新解码；
+   安卓 App 里页面是 file:///android_asset/ 本地文件，WebView 默认
+   不许 file:// 页面 fetch/XHR 读本地文件（allowFileAccessFromFileURLs
+   没开），v1.21 拆多文件后曲目从内嵌 data URI 变成相对路径文件，
+   fetch 全被拦、12 首逐首判失败切下一首，最后弹「背景音乐没能
+   播放，先停下了」。所以 file:// 下内置曲目直接用 <audio> 元素
+   读本地文件播（和图片一样是子资源加载，不受 fetch 限制，APK 里
+   mp3 是未压缩存放、能正常读）；fetch 读字节失败时也退到元素直读，
+   不再直接判失败。单文件离线版曲目是内嵌大 data URI，仍走解码
+   （大 data URI 塞 <audio> 在安卓 WebView 解不开）。导入的本地音乐
+   本来就是 Blob URL 且文件可能很大，继续用 <audio> 元素播。 */
 var BGM = { audio: null, imported: [], importedLoaded: false,
   playingId: "", elementId: "", wantPlay: false, duck: 1, duckTimer: null,
   fadeTimer: null, resumeOnVisible: false, importing: false, errCount: 0,
@@ -424,18 +431,29 @@ function bgmPlayElement(info, src, fadeIn) {
   BGM.bufferId = "";
   BGM.offset = 0;
   var a = bgmAudioEl();
-  if (BGM.elementId !== info.id || a.src !== src) {
+  /* a.src 读回来是绝对地址，相对路径 src 要先解析再比，
+     不然每次暂停再播都重设 src、从头放 */
+  var absSrc = src;
+  try { absSrc = new URL(src, window.location.href).href; } catch (e) {}
+  if (BGM.elementId !== info.id || a.src !== absSrc) {
     BGM.elementId = info.id;
     a.src = src;
   }
   bgmApplyVolume();
   function onPlayFail(err) {
     if (err && err.name === "NotAllowedError") return; /* 等第一次点按 */
-    if (info.imported && BGM.decodeTried !== info.id &&
-        BGM.playingId === info.id) {
+    if (BGM.playingId !== info.id || !BGM.wantPlay) return; /* 已切歌/暂停 */
+    if (info.imported && BGM.decodeTried !== info.id) {
       BGM.decodeTried = info.id;
       BGM.elementId = "";
       bgmPlayImportedDecoded(info);
+      return;
+    }
+    /* 内置曲目元素也播不开才算真失败；先清 elementId 防 error 事件
+       再触发一次 bgmFail 重复切歌 */
+    if (BGM.elementId === info.id) {
+      BGM.elementId = "";
+      bgmFail(info.id);
     }
   }
   if (fadeIn) {
@@ -558,6 +576,16 @@ function bgmPlay(id, fadeIn) {
   }
   if (BGM.playingId !== id) BGM.offset = 0;
   BGM.playingId = id;
+  if (window.location.protocol === "file:" &&
+      info.src.indexOf("data:") !== 0) {
+    /* 安卓 App（file:///android_asset/）：fetch 读本地文件会被拦，
+       直接让 <audio> 元素读本地 mp3；暂停再播同曲不重设 src，
+       从刚才的位置接着放 */
+    BGM.loading = "";
+    bgmPlayElement(info, info.src, fadeIn);
+    bgmRenderSettings();
+    return;
+  }
   if (BGM.buffer && BGM.bufferId === id) {
     BGM.loading = "";
     if (!BGM.playing) bgmStartBuffer(id, fadeIn);
@@ -590,7 +618,13 @@ function bgmPlay(id, fadeIn) {
       } catch (e) { bgmFail(id); }
     });
   }).catch(function () {
-    if (seq === BGM.seq && BGM.wantPlay) bgmFail(id);
+    if (seq !== BGM.seq || !BGM.wantPlay) return;
+    /* 读字节失败（file:// 被拦、网络断等）不等于播不了：
+       退到 <audio> 元素直读原文件，元素也报错才由 error 事件
+       走 bgmFail 切下一首，不再 12 首逐首误判全灭 */
+    BGM.loading = "";
+    bgmPlayElement(info, info.src, fadeIn);
+    bgmRenderSettings();
   });
 }
 function bgmPause() {
@@ -2805,30 +2839,34 @@ function settings() { return DB.settings; }
    单文件都小于 20MiB；APK 内 assets 同步同一套文件离线可用）。
    这样还停在旧页面（内嵌旧版本号）的用户会看到提示条，点刷新
    拿到内嵌新版本号的页面后提示条自动消失；若忘了改这里，
-   刷新后还会再弹提示条。本版内嵌 1.22，
-   发版时 version.json 与 APK 版本号同步改成 1.22。
+   刷新后还会再弹提示条。本版内嵌 1.23，
+   发版时 version.json 与 APK 版本号同步改成 1.23。
    ★ 发版时同步改 UPDATE_NOTICE_ITEMS ★：把本次更新说明写进下面
    的常量（和 WEB_VERSION 一起改），并在 UPDATE_HISTORY 最前面
    加一条新版记录；用户更新后第一次打开主页，会先弹出只讲
    当前版的「更新公告 vX」，点「知道了」后记住已看版本，
    同一版本不再弹；设置「更新公告」一栏点开可看历代更新。 */
-var WEB_VERSION = "1.22";
-/* 本次公告说明（v1.22 搬站公告）：随 WEB_VERSION 一起改。
-   第一项就是补偿本身，弹窗上方还有一张补偿卡显示到账状态
-   （见 moveRewardCardHTML），两处说法保持一致。 */
+var WEB_VERSION = "1.23";
+/* 本次公告说明（v1.23 背景音乐修复）：随 WEB_VERSION 一起改。
+   搬站奖励还没领的照常领：登录自动到账，弹窗下方奖励卡
+   （见 moveRewardCardHTML）显示到账状态。 */
 var UPDATE_NOTICE_ITEMS = [
-  "我们搬站了！新地址是 hanyu.qcxz.cn，下载页 hanyu.qcxz.cn/update.html，原账号原密码直接登录，不用重新注册。",
-  "以后我们都会在这里生根发芽，陪大家一起学韩语。",
-  "每人奖励 500 洛币，每账号一次，登录后自动到账。",
-  "感谢大家一直以来的陪伴，祝大家韩语学习顺利！"
+  "修复安卓 App 里背景音乐播不出来的问题：以前点播放会提示「背景音乐没能播放，先停下了」，现在内置 12 首纯音乐在 App 里能正常播放，离线也能听。",
+  "背景音乐的响度、单曲循环、自然切换、上一首/下一首都照常，读单词发音时还是会自动压低。",
+  "搬站奖励 500 洛币还没领的同学，登录后会自动到账，每账号一次。"
 ];
 /* 历代更新（新到旧）：设置「更新公告」点开看这个列表；
    发版时在最前面加一条，当前版那条直接用上面的
    UPDATE_NOTICE_ITEMS，保证主页弹窗和列表里写的一致。 */
 var UPDATE_HISTORY = [
-  { version: "1.22", items: UPDATE_NOTICE_ITEMS.concat([
+  { version: "1.23", items: UPDATE_NOTICE_ITEMS },
+  { version: "1.22", items: [
+  "我们搬站了！新地址是 hanyu.qcxz.cn，下载页 hanyu.qcxz.cn/update.html，原账号原密码直接登录，不用重新注册。",
+  "以后我们都会在这里生根发芽，陪大家一起学韩语。",
+  "每人奖励 500 洛币，每账号一次，登录后自动到账。",
+  "感谢大家一直以来的陪伴，祝大家韩语学习顺利！",
   "新增答错震动，设置里可关（安卓可用，iPhone 网页版不支持）。"
-  ]) },
+  ] },
   { version: "1.21", items: [
   "网站和账号评论搬到新服务器（EdgeOne，域名 hanyu.qcxz.cn），学习进度还在本机，不受影响。",
   "新增个人主页：点首页左上角自己的头像就能进去，换头像还在主页里；主页能看到今天学了多久、连续坚持多少天、最近 7 天每天的学习时长和词数，还有荣誉展板，显示加入本站多少天和已拿到的荣誉。",
@@ -6171,17 +6209,16 @@ function moveRewardCardHTML() {
     "</span></section>";
 }
 /* 两种打开方式共用一个弹窗：
-   - 主页自动弹（没看过当前版）：v1.22 是「搬站公告」，按
-     搬站新地址→生根发芽→奖励（奖励卡紧跟奖励那条）→感谢祝福
-     的顺序，看过不再弹；
+   - 主页自动弹（没看过当前版）：只讲当前版更新了什么，
+     下方带搬站奖励卡（没领的登录自动到账），看过不再弹；
    - 设置「更新公告」手动点开（UI.showUpdateNotice）：奖励卡 +
      历代更新列表，新到旧，每版版本号 + 更新内容，当前版带徽标。 */
 function updateNoticeHTML() {
   var history = !!UI.showUpdateNotice;
-  var title = history ? "更新公告" : "搬站公告 · v" + esc(WEB_VERSION);
+  var title = history ? "更新公告" : "更新公告 · v" + esc(WEB_VERSION);
   var sub = history
     ? "历代更新，从新到旧。当前版本 v" + esc(WEB_VERSION) + "。"
-    : "我们搬站了，新地址 hanyu.qcxz.cn。";
+    : "这次更新了这些，学习进度和账号都不受影响。";
   var body = history
     ? moveRewardCardHTML() +
       '<div class="update-history">' + UPDATE_HISTORY.map(function (rel) {
@@ -6191,16 +6228,15 @@ function updateNoticeHTML() {
             ? '<span class="update-history-now">当前版本</span>' : "") +
           "</h3>" + updateNoticeItemsHTML(rel.items) + "</section>";
       }).join("") + "</div>"
-    : updateNoticeItemsHTML(UPDATE_NOTICE_ITEMS.slice(0, 2)) +
-      moveRewardCardHTML() +
-      updateNoticeItemsHTML(UPDATE_NOTICE_ITEMS.slice(2));
+    : updateNoticeItemsHTML(UPDATE_NOTICE_ITEMS) +
+      moveRewardCardHTML();
   return '<div class="modal-back update-notice-back" role="dialog" aria-modal="true" ' +
     'aria-label="' + title + (history ? "，历代更新" : "") +
     '" data-action="close-update-notice-back">' +
     '<div class="sheet update-notice-sheet' + (history ? " update-history-sheet" : "") +
     (animUpdateNotice ? " animate-sheet" : "") + '" data-stop="1">' +
     '<div class="update-notice-head">' +
-    '<span class="update-notice-badge">' + icon(history ? "refresh" : "gift", 22) + "</span>" +
+    '<span class="update-notice-badge">' + icon("refresh", 22) + "</span>" +
     '<span style="min-width:0"><h2>' + title + "</h2>" +
     '<p class="update-notice-sub">' + sub + "</p></span>" +
     '<button type="button" class="update-notice-x" aria-label="关闭更新公告" ' +
@@ -9677,7 +9713,7 @@ function initOfflineCache() {
       "assets/ko-fix-hoju.mp3", "assets/ko-fix-daehangno.mp3",
       "assets/ko-fix-peurangseu.mp3", "assets/ko-fix-reosia.mp3",
       "assets/ko-fix-jungguk.mp3", "assets/ko-fix-coex.mp3"];
-    window.caches.open("hanyu-pwa-v7").then(function (c) {
+    window.caches.open("hanyu-pwa-v8").then(function (c) {
       warm.forEach(function (u) { c.add(u).catch(function () {}); });
     }).catch(function () {});
   }
