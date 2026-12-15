@@ -1,37 +1,54 @@
 /* ============================================================
-   洛水韩语 · community API（EdgeOne Makers 边缘函数 + KV 版）
+   洛水韩语 · community API（EdgeOne Makers 云函数 + Blob 版）
    ------------------------------------------------------------
    部署位置（整站 zip / GitHub 仓库根目录）：
-     edge-functions/api/community.js   ->  /api/community
+     cloud-functions/api/community.js  ->  /api/community
+     package.json                      ->  依赖 @edgeone/pages-blob
    前端同域 POST /api/community，body 为 JSON { action, ... }，
    返回 JSON { ok:true, ... } 或 { ok:false, error:"中文提示", code }。
+   前端代码与旧 KV 版完全一致，不用改。
 
-   ★ 部署前必须在 EdgeOne Makers 控制台开通 KV、建命名空间，
-     并把命名空间绑到本项目，变量名填：hanyu_kv
-     （KV 只能在边缘函数里用，绑定后是全局变量 hanyu_kv；
-       没绑时本接口回 503 kv-not-bound，前端会自动回退旧 CloudBase。）
+   ★ 存储用 EdgeOne Blob（免审批、免开通、免绑定）：
+     getStore("hanyu-community") 首次调用自动建命名空间，
+     不用像 KV 那样在控制台申请开通再绑变量。
+     Blob SDK 是 Node.js 包，所以本文件放 cloud-functions/
+     （Node 运行时 + 根目录 package.json 装依赖），不要放
+     edge-functions/。读写统一强一致（consistency:"strong"），
+     注册完马上登录、发完评论马上能看到，不等边缘缓存同步。
+   ★ 种同等数据（ensureSeed，首次请求自动跑，只跑一次）：
+     旧库就站长一个账号、几条评论，不再搬旧库。新库首次
+     请求时自动种：meta 计数（maxUid=1）+ 站长账号占位
+     linluoshui527 / UID 001（无密码、预留）。占位不能公开
+     注册认领（防陌生人抢站长），站长密码由部署方用
+     MIGRATION_SECRET 走 adminImport 一次性写入（见 README），
+     之后正常登录；下一个注册自动 002。
+     评论不编造内容，新站从空开始发（前端仍会合并旧边能
+     读到的旧评论，读不到也不报错挡路）。
+     若以后拿到旧库导出，adminImport 仍可用（需环境变量
+     MIGRATION_SECRET），导入会覆盖未认领的占位账号。
    ★ 数据迁移导入（adminImport）需要环境变量 MIGRATION_SECRET，
      在 Makers 项目环境变量里设置一串长随机值；没设置时导入禁用。
-     导入完成后建议删掉该环境变量。步骤见同目录 README-EdgeOne部署.md。
 
-   KV 键（只用字母/数字/下划线，符合 KV 键规则）：
+   Blob 键（命名空间 hanyu-community 内）：
      acct_<编码后的小写ID>      账号（含密码哈希，绝不对外返回）
      sess_<token的sha256>       登录会话 { username, createdAt, expiresAt }
      cmt_<编码后的评论ID>       评论
      like_<编码评论ID>_<编码ID> 点赞
-     meta_main                  { maxUid } UID 取号参考（还会扫账号表核对）
+     meta_main                  { maxUid, seedVersion } UID 取号+种子标记
 
-   UID 规则与旧 CloudBase 版一致：站长 linluoshui527 固定 001，
+   UID 规则与旧版一致：站长 linluoshui527 固定 001，
    其余按注册顺序 002、003…（取现有最大 UID + 1，非站长最小 002）。
    密码 scrypt：新账号存 scrypt$N$r$p$salt$hash（base64）；
-   旧 CloudBase 账号导入后保留原哈希字段，登录校验兼容常见旧格式
+   adminImport 导入的旧账号保留原哈希字段，登录校验兼容常见旧格式
    （分开的 salt/hash 字段、salt:hash、scrypt$... 等，参数默认
    Node crypto.scryptSync 的 N=16384,r=8,p=1；旧参数不同时在导入
    记录里带 scrypt:{N,r,p} 或设环境变量 OLD_SCRYPT_N/R/P）。
    旧格式校验通过后自动升级成新格式存回，下次登录只算一遍。
-   边缘运行时没有 Node crypto.scrypt，下面是纯 JS 实现
-   （PBKDF2-HMAC-SHA256 走 WebCrypto，Salsa20/8 + ROMix 手写）。
+   下面 scrypt 是纯 JS 实现（PBKDF2-HMAC-SHA256 走 WebCrypto，
+   Salsa20/8 + ROMix 手写），Node 云函数里同样能跑。
    ============================================================ */
+
+import { getStore } from "@edgeone/pages-blob";
 
 const ADMIN_USERNAME = "linluoshui527";
 const ADMIN_UID = "001";
@@ -102,7 +119,7 @@ function cleanChanges(raw) {
   });
   return out.sort(function (a, b) { return a - b; });
 }
-/* KV 键编码：字母数字原样，_ -> _u，- -> _h，其余 -> _x<hex>_，无碰撞 */
+/* Blob 键编码：字母数字原样，_ -> _u，- -> _h，其余 -> _x<hex>_，无碰撞 */
 function encKey(s) {
   return String(s).split("").map(function (ch) {
     if (/[A-Za-z0-9]/.test(ch)) return ch;
@@ -352,17 +369,41 @@ async function verifyPassword(acct, password, env) {
   return { ok: false, needsUpgrade: false };
 }
 
-/* ---------------- KV 访问 ---------------- */
-function getKV(context) {
-  const g = globalThis;
-  const candidates = [
-    g.hanyu_kv, g.community_kv, g.my_kv, g.KV, g.kv,
-    context && context.env && (context.env.hanyu_kv || context.env.community_kv),
-  ];
-  for (const c of candidates) {
-    if (c && typeof c.get === "function" && typeof c.put === "function") return c;
-  }
-  return null;
+/* ---------------- Blob 访问 ----------------
+   把 Blob store 适配成下面业务代码一直用的 kv 接口
+   （get/put/delete/list），业务逻辑一行不用改。
+   全部强一致读写：账号/评论量小，宁可慢一点也要写完立刻读到。 */
+const BLOB_STORE_NAME = "hanyu-community";
+function getBlob(context) {
+  try {
+    const name = (context && context.env && context.env.BLOB_STORE_NAME) ||
+      BLOB_STORE_NAME;
+    const store = getStore({ name: name, consistency: "strong" });
+    if (!store || typeof store.get !== "function" ||
+        typeof store.set !== "function") return null;
+    return {
+      _store: store,
+      get: function (key) {
+        return store.get(key, { type: "text", consistency: "strong" });
+      },
+      put: function (key, value) { return store.set(key, value); },
+      delete: function (key) { return store.delete(key); },
+      list: async function (opts) {
+        const res = await store.list({
+          prefix: (opts && opts.prefix) || "",
+          consistency: "strong",
+        });
+        const blobs = (res && res.blobs) || [];
+        return {
+          keys: blobs.map(function (b) {
+            return { key: typeof b === "string" ? b : b.key };
+          }),
+          complete: true,
+          cursor: undefined,
+        };
+      },
+    };
+  } catch (e) { return null; }
 }
 async function kvGetJSON(kv, key) {
   const v = await kv.get(key);
@@ -391,6 +432,41 @@ async function kvGetMany(kv, keys) {
     vals.forEach(function (v, idx) { if (v) out.push({ key: batch[idx], value: v }); });
   }
   return out;
+}
+
+/* ---------------- 种同等数据（只跑一次） ----------------
+   旧库就站长一个账号、几条评论，用户说新域名里种同等数据
+   即可。首次请求发现没有 meta_main 就种：
+   - meta_main { maxUid:1, seedVersion:1 }（下一个注册 002）
+   - 站长占位账号 linluoshui527 / UID 001，无密码预留
+     （claimable:true；公开注册同 ID 一律拒绝，防抢站长，
+       密码只能由 MIGRATION_SECRET 保护的 adminImport 写入；
+       登录提示尚未开通，不回退旧云端）
+   评论不编造，新站从空开始。已有 meta 时什么都不做，
+   不会覆盖已认领/已注册的真实账号。 */
+const SEED_VERSION = 1;
+async function ensureSeed(kv) {
+  const meta = await kvGetJSON(kv, "meta_main");
+  if (meta && Number(meta.seedVersion) >= SEED_VERSION) return false;
+  const existing = await loadAccount(kv, ADMIN_USERNAME);
+  if (!existing) {
+    await saveAccount(kv, {
+      username: ADMIN_USERNAME, uid: ADMIN_UID,
+      passwordHash: "", avatar: "", nickname: "", nicknameChanges: [],
+      createdAt: nowMs(), source: "seed", seeded: true, claimable: true,
+    });
+  }
+  const accounts = await allAccounts(kv);
+  let maxUid = 1;
+  accounts.forEach(function (a) {
+    const n = parseInt(normalizeUid(a.uid), 10);
+    if (n > maxUid) maxUid = n;
+  });
+  await kvPutJSON(kv, "meta_main", {
+    maxUid: maxUid, seedVersion: SEED_VERSION, seededAt: nowMs(),
+    updatedAt: nowMs(),
+  });
+  return true;
 }
 
 /* ---------------- 账号 ---------------- */
@@ -429,7 +505,11 @@ async function nextUid(kv, username) {
     if (n > max) max = n;
   });
   const uid = String(max + 1).padStart(3, "0");
-  await kvPutJSON(kv, "meta_main", { maxUid: max + 1, updatedAt: nowMs() });
+  await kvPutJSON(kv, "meta_main", {
+    maxUid: max + 1,
+    seedVersion: (meta && Number(meta.seedVersion)) || SEED_VERSION,
+    updatedAt: nowMs(),
+  });
   return uid;
 }
 async function createSession(kv, username) {
@@ -457,7 +537,7 @@ function requireAdmin(acct) {
   return acct && (isAdminName(acct.username) || normalizeUid(acct.uid) === ADMIN_UID);
 }
 
-/* 登录失败节流（同一边缘实例内尽力而为，不依赖 KV 一致性） */
+/* 登录失败节流（同一边缘实例内尽力而为，不依赖存储一致性） */
 const loginFails = new Map();
 function loginThrottled(key) {
   const rec = loginFails.get(key);
@@ -509,6 +589,13 @@ async function actRegister(kv, data) {
   if (password.length < 6) return fail("密码至少 6 位。", "password_short");
   if (password.length > 128) return fail("密码太长了，请控制在 128 位以内。", "password_long");
   const existing = await loadAccount(kv, username);
+  if (existing && existing.claimable && !existing.passwordHash) {
+    /* 预留账号（如站长 001）不能公开注册认领：谁先注册谁就成
+       站长。密码只能由部署方用 MIGRATION_SECRET 走 adminImport
+       写入（见 README「站长开通 001」），开通后正常登录。 */
+    return fail("这个 ID 已预留，不能直接注册。站长账号请按部署说明开通后登录。",
+      "seed_reserved");
+  }
   if (existing) return fail("这个 ID 已经被注册了，换一个 ID，或直接登录。", "username_taken");
   const uid = await nextUid(kv, username);
   const acct = {
@@ -538,6 +625,11 @@ async function actLogin(kv, data, env, request) {
   if (!acct) {
     /* 前端据此回退旧 CloudBase（过渡期账号可能还没迁过来） */
     return fail("这个 ID 还没注册，先注册一个吧。", "user_not_found");
+  }
+  if (acct.claimable && !acct.passwordHash) {
+    return fail("站长账号 " + ADMIN_USERNAME + "（UID " + ADMIN_UID +
+      "）已在新站预留但还没开通，请按部署说明用迁移密钥写入密码后再登录。",
+      "seed_claim_required");
   }
   const verdict = await verifyPassword(acct, password, env);
   if (!verdict.ok) {
@@ -750,7 +842,7 @@ async function actAdminDeleteComment(kv, data) {
 }
 
 /* 一次性数据迁移导入：把旧 CloudBase 导出的 accounts / comments
-   原样灌进 KV。必须带环境变量 MIGRATION_SECRET 对应的 secret，
+   原样灌进 Blob。必须带环境变量 MIGRATION_SECRET 对应的 secret，
    没设置环境变量时禁用。已存在的账号/评论默认跳过，
    overwrite:true 才覆盖。导入后请删掉 MIGRATION_SECRET。 */
 async function actAdminImport(kv, data, env) {
@@ -769,7 +861,10 @@ async function actAdminImport(kv, data, env) {
     const username = String(raw.username || raw.id || raw.accountId || "").trim();
     if (!validAccountId(username)) { result.accountsSkipped++; continue; }
     const existing = await loadAccount(kv, username);
-    if (existing && !overwrite) { result.accountsSkipped++; continue; }
+    if (existing && !overwrite &&
+        !(existing.claimable && !existing.passwordHash)) {
+      result.accountsSkipped++; continue;
+    }
     const acct = Object.assign({}, raw, {
       username: username,
       uid: isAdminName(username) ? ADMIN_UID : (normalizeUid(raw.uid) || ""),
@@ -780,6 +875,13 @@ async function actAdminImport(kv, data, env) {
       source: "cloudbase-import",
     });
     delete acct._id; delete acct.token; delete acct.sessionToken;
+    /* 受 MIGRATION_SECRET 保护的导入可直接带明文 password
+       （给预留站长账号开通密码用），服务端立刻哈希，不存明文 */
+    if (typeof raw.password === "string" && raw.password.length >= 6 &&
+        !acct.passwordHash) {
+      acct.passwordHash = await hashPasswordNew(raw.password);
+    }
+    delete acct.password; delete acct.claimable; delete acct.seeded;
     if (!acct.uid) acct.uid = await nextUid(kv, username);
     const n = parseInt(acct.uid, 10);
     if (n > maxUid) maxUid = n;
@@ -839,7 +941,9 @@ async function actAdminImport(kv, data, env) {
   const meta = await kvGetJSON(kv, "meta_main");
   const prevMax = meta && Number(meta.maxUid) ? Number(meta.maxUid) : 1;
   await kvPutJSON(kv, "meta_main", {
-    maxUid: Math.max(prevMax, maxUid), updatedAt: nowMs(),
+    maxUid: Math.max(prevMax, maxUid),
+    seedVersion: (meta && Number(meta.seedVersion)) || SEED_VERSION,
+    updatedAt: nowMs(),
   });
   return json(Object.assign({ ok: true }, result));
 }
@@ -872,16 +976,21 @@ const ACTIONS = {
 export async function onRequest(context) {
   const request = context.request;
   if (request.method === "OPTIONS") return json({ ok: true });
-  const kv = getKV(context);
+  const kv = getBlob(context);
+  if (!kv) {
+    return fail("EdgeOne Blob 暂不可用，账号评论暂走旧云端。",
+      "blob_unavailable", 503);
+  }
+  let seeded = false;
+  try { seeded = await ensureSeed(kv); } catch (e) { /* 种失败下次请求再种 */ }
   if (request.method === "GET") {
-    /* 健康检查：部署后打开 /api/community 应看到 kv:true */
-    return json({ ok: true, service: "community", version: "1.21", kv: !!kv });
+    /* 健康检查：部署后打开 /api/community 应看到 blob:true */
+    return json({
+      ok: true, service: "community", version: "1.21",
+      blob: true, store: BLOB_STORE_NAME, seeded: seeded,
+    });
   }
   if (request.method !== "POST") return fail("只支持 POST。", "method_not_allowed", 405);
-  if (!kv) {
-    return fail("EdgeOne KV 还没绑定（变量名 hanyu_kv），账号评论暂走旧云端。",
-      "kv_not_bound", 503);
-  }
   let data = {};
   try { data = await request.json(); } catch (e) {
     return fail("请求格式不对。", "bad_json", 400);
