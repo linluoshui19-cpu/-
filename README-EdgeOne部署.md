@@ -19,6 +19,19 @@
   App 才修好；只部署网站 zip 修的是网页版。
 - 更新公告改为 v1.23 背景音乐修复说明；搬站奖励 500 洛币
   规则不变（每账号一次，登录自动到账），公告下方奖励卡保留。
+- 下载 413 修复（版本号不变，仍 v1.23 / versionCode 25）：
+  APK 约 46MB，整包 GET /api/download 的响应超过 EdgeOne
+  网关上限会被回 413，点下载下不下来。update.html 改成点击
+  后先读 /api/download?meta=1 拿总大小，再用 Range 头按
+  2MiB 一段逐段拉 /api/download（每段响应只有 2MiB；某段
+  仍回 413 会自动对半拆小），拉完在浏览器里拼成 Blob 触发
+  保存，页面显示进度条/百分比/已下 MB；某段失败自动重试
+  3 次，取消或失败后已拉段留在本页，再点接着下；拼完按
+  meta 的 sha256 校验（浏览器支持时），对不上不保存、提示
+  重下。服务端 download.js 不用改（本来就支持 Range 206）。
+  注意：不要再把 /api/download 整包直链发给用户点（会 413），
+  下载入口只发 update.html；version.json 的 apkUrl 仍指
+  /api/download，它现在是 update.html 分段拉取的基地址。
 
 **v1.22 变化**
 
@@ -49,7 +62,7 @@ cloud-functions/api/community.js  账号/评论 API -> /api/community（Node 云
 cloud-functions/api/download.js   APK 下载 -> /api/download（Blob 分片流式拼回）
 package.json                      依赖 @edgeone/pages-blob（部署时自动安装）
 version.json                      v1.23（versionCode 25），apkUrl 指 /api/download
-update.html                       更新下载页，下载按钮直连 /api/download
+update.html                       更新下载页，点击后 Range 分段拉 /api/download 拼 Blob 下载（防 413）
 upload-apk.mjs                    APK 分片上传脚本（本机跑，不参与部署运行）
 README-EdgeOne部署.md             本文件
 ```
@@ -60,8 +73,9 @@ APK（约 46MB）超过 EdgeOne 单文件 25MiB 上限，不进 zip、
 不进 GitHub 仓库；改成切成 2MiB 一片存进 Blob（命名空间
 `hanyu-download`），`download.js` 在
 `https://hanyu.qcxz.cn/api/download` 逐片流式拼回，
-version.json 的 `apkUrl` 与 update.html 下载按钮都指它，
-用户在本域名点击直接下载，不跳 GitHub。部署后必须按下一节
+version.json 的 `apkUrl` 指它，update.html 点击后用 Range
+分段拉它拼 Blob 保存（整包直下会 413，见上），用户在本
+域名点击直接下载，不跳 GitHub。部署后必须按下一节
 把 APK 分片上传一次，下载才有文件（没上传时 /api/download
 回 404 提示「APK 还没上传」）。
 
@@ -78,8 +92,9 @@ version.json 的 `apkUrl` 与 update.html 下载按钮都指它，
    公告卡显示「已经领过了」。
 4. 评论区能发评论；新注册账号 UID 顺延，且同样能领一次补偿。
 5. 按下一节上传 APK 分片，打开 `https://hanyu.qcxz.cn/update.html`
-   点「下载安卓版 APK」，应在本域名直接下载 `洛水韩语.apk`，
-   不跳 GitHub；下完核对大小/sha256 与本地 APK 一致。
+   点「下载安卓版 APK」，页面应出现进度条逐段下载、到 100%
+   自动保存 `洛水韩语.apk`，不跳 GitHub、不报 413；下完核对
+   大小/sha256 与本地 APK 一致。
 
 ## APK 分片上传（每次发新版 APK 都要跑一次）
 
@@ -107,8 +122,11 @@ Range 断点续传。上传接口用密钥保护，别人传不了、改不了�
    脚本最后会打印线上 `?meta=1` 状态并核对 sha256，对不上会报错。
 4. **验证下载**：`https://hanyu.qcxz.cn/api/download?meta=1`
    应显示 `uploaded:true`、片数齐全、sha256 与本地一致；
-   再从 update.html 点下载，文件名为 `洛水韩语.apk`，
-   能正常覆盖安装即完成。
+   再从 update.html 点下载（Range 分段拉取、进度条到 100%
+   自动保存），文件名为 `洛水韩语.apk`，能正常覆盖安装即
+   完成。不要直接在浏览器打开 /api/download 整包下载验证，
+   那条路会 413，是预期内的；要验接口用 ?meta=1 和带
+   Range 头的请求。
 5. 发下一版时重复第 3 步传新 APK（分片和清单整套覆盖），
    并同步改 version.json 的版本号；旧分片若比新版多，
    多余片不会被读到，不影响下载（想清干净可带密钥 POST
@@ -153,7 +171,7 @@ meta_main.seedVersion 标记）：`meta_main` 计数 + 站长占位
 
 | 请求 | 说明 | 需要密钥 |
 |---|---|---|
-| GET /api/download | 流式下载 APK（Range/ETag/HEAD 支持） | 否 |
+| GET /api/download | 流式下载 APK（Range/ETag/HEAD 支持）；整包响应约 46MB 会被网关回 413，update.html 用 Range 分段拉 | 否 |
 | GET /api/download?meta=1 | 已上传 APK 的版本/大小/片数/sha256 | 否 |
 | POST {action:"uploadChunk",index,data} | 上传一片（base64，原始 ≤4MiB） | 是 |
 | POST {action:"finalize",…清单} | 核对全部分片后写清单，下载随即生效 | 是 |

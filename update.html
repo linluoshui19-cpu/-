@@ -13,25 +13,409 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
 .ver{margin:26px 0 8px;background:rgba(255,255,255,.75);border-radius:18px;padding:16px 22px;max-width:420px;width:100%}
 .ver .v{font-size:20px;font-weight:700;color:#e07b39}
 .ver .notes{margin-top:8px;font-size:14px;color:#666;line-height:1.6}
+.ver .size{margin-top:6px;font-size:13px;color:#9a8a7a}
 .btn{display:block;width:100%;max-width:420px;margin-top:18px;padding:17px 0;border-radius:999px;background:linear-gradient(90deg,#ff9a3d,#ff7a59);color:#fff;font-size:19px;font-weight:700;text-decoration:none;box-shadow:0 10px 24px rgba(255,130,70,.4)}
+.btn.busy{opacity:.75;pointer-events:none}
 .btn2{background:rgba(255,255,255,.85);color:#4a7a5c;box-shadow:0 6px 18px rgba(120,160,130,.25);font-size:16px;padding:14px 0}
+.progress{width:100%;max-width:420px;margin-top:18px;background:rgba(255,255,255,.8);border-radius:18px;padding:16px 18px;text-align:left}
+.progress[hidden]{display:none}
+.progress .track{height:12px;border-radius:999px;background:#f0e2d4;overflow:hidden}
+.progress .bar{height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#ff9a3d,#ff7a59);transition:width .25s ease}
+.progress .line{display:flex;justify-content:space-between;gap:12px;margin-top:10px;font-size:14px;color:#666}
+.progress .pct{font-weight:700;color:#e07b39}
+.progress .status{margin-top:6px;font-size:13px;color:#9a8a7a;line-height:1.6}
+.cancel{display:block;margin:12px auto 0;padding:8px 22px;border:0;border-radius:999px;background:#f3e7da;color:#8a6a4a;font-size:14px;cursor:pointer}
+.cancel[hidden]{display:none}
+.save{display:none;width:100%;max-width:420px;margin-top:14px;padding:14px 0;border-radius:999px;background:#4a7a5c;color:#fff;font-size:16px;font-weight:700;text-decoration:none}
+.save.show{display:block}
 .tip{margin-top:22px;font-size:13px;color:#9a8a7a;line-height:1.8;max-width:420px}
+@media (prefers-reduced-motion:reduce){.progress .bar{transition:none}}
 </style>
 </head>
 <body>
 <img class="logo" src="assets/icon-512.png" alt="洛水韩语">
 <h1>洛水韩语</h1>
 <div class="sub">首尔大学韩国语 · 单词</div>
-<div class="ver"><div class="v" id="ver">正在读取最新版本…</div><div class="notes" id="notes"></div></div>
+<div class="ver"><div class="v" id="ver">正在读取最新版本…</div><div class="notes" id="notes"></div><div class="size" id="size"></div></div>
 <a class="btn" id="dl" href="https://hanyu.qcxz.cn/api/download" download="洛水韩语.apk">下载安卓版 APK</a>
+<div class="progress" id="progress" hidden>
+  <div class="track"><div class="bar" id="bar" role="progressbar" aria-label="下载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
+  <div class="line"><span id="bytes">准备下载…</span><span class="pct" id="pct">0%</span></div>
+  <div class="status" id="status" aria-live="polite"></div>
+  <button class="cancel" id="cancel" type="button" hidden>取消下载</button>
+</div>
+<a class="save" id="save" href="#" download="洛水韩语.apk">点这里保存 APK</a>
 <a class="btn btn2" href="./">iPhone 打开网页版</a>
-<div class="tip">安卓：点上面按钮下载，下载完点开安装，覆盖旧版即可，学习进度不会丢。<br>iPhone：点「打开网页版」，在 Safari 里分享 → 添加到主屏幕。</div>
+<div class="tip">安卓：点上面按钮下载，下载完点开安装，覆盖旧版即可，学习进度不会丢。下载在本页进行，进度到 100% 会自动保存，下载中先别关这个页面。<br>iPhone：点「打开网页版」，在 Safari 里分享 → 添加到主屏幕。</div>
 <script>
-fetch('version.json?t='+Date.now()).then(function(r){return r.json();}).then(function(j){
-document.getElementById('ver').textContent='最新版本 v'+j.versionName;
-document.getElementById('notes').textContent=j.notes||'';
-if(j.apkUrl)document.getElementById('dl').href=j.apkUrl;
-}).catch(function(){document.getElementById('ver').textContent='最新版本';});
+/* 下载 413 修复：APK 约 46MB，整包 GET /api/download 的响应超过
+   EdgeOne 网关上限会被回 413。改成点击后先读 ?meta=1 拿到总大小，
+   再用 Range 头按 2MiB 一段逐段拉（每段响应只有 2MiB，不触发
+   413；万一某段仍回 413 就自动对半拆小再拉），全部拉完在浏览器
+   里拼成 Blob 触发保存。进度条按已拉字节显示；某段失败自动重试，
+   中途取消/失败后已拉的段留在本页，再点可接着下。版本号仍为
+   version.json 的 1.23，本页不改版本。 */
+(function () {
+  var SEGMENT = 2 * 1024 * 1024;      /* 每段 2MiB，与服务端分片对齐 */
+  var MIN_SEGMENT = 256 * 1024;       /* 413 时对半拆的下限 */
+  var RETRIES = 3;
+  var APK_TYPE = "application/vnd.android.package-archive";
+
+  var dlBtn = document.getElementById("dl");
+  var progressBox = document.getElementById("progress");
+  var bar = document.getElementById("bar");
+  var bytesEl = document.getElementById("bytes");
+  var pctEl = document.getElementById("pct");
+  var statusEl = document.getElementById("status");
+  var cancelBtn = document.getElementById("cancel");
+  var saveLink = document.getElementById("save");
+  var sizeEl = document.getElementById("size");
+
+  var apkUrl = dlBtn.href;
+  var downloading = false;
+  var cancelRequested = false;
+  var controller = null;
+  var objectUrl = "";
+  /* 已拉到的段缓存：键 "start-end" -> Blob。identity 变了（换了
+     新 APK）就整表作废，免得新旧段拼到一起。 */
+  var cachedParts = {};
+  var cachedIdentity = "";
+  var lastDone = 0, lastTotal = 0;
+
+  /* 存一段进缓存：先删掉与它重叠的旧段（413 拆小后又整段下到
+     时新旧段会重叠），保证缓存里永远不重叠、拼包不打架。 */
+  function cachePart(start, end, blob) {
+    Object.keys(cachedParts).forEach(function (key) {
+      var dash = key.indexOf("-");
+      var ks = Number(key.slice(0, dash)), ke = Number(key.slice(dash + 1));
+      if (ks <= end && ke >= start) delete cachedParts[key];
+    });
+    cachedParts[start + "-" + end] = blob;
+  }
+  function cachedBytes() {
+    var sum = 0;
+    Object.keys(cachedParts).forEach(function (k) {
+      sum += cachedParts[k].size;
+    });
+    return sum;
+  }
+  /* [start,end] 是否已被缓存段完整覆盖（拆小下过的段也算） */
+  function isCovered(start, end) {
+    var expect = start;
+    var parts = Object.keys(cachedParts).map(function (key) {
+      var dash = key.indexOf("-");
+      return [Number(key.slice(0, dash)), Number(key.slice(dash + 1))];
+    }).sort(function (a, b) { return a[0] - b[0]; });
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i][1] < expect) continue;
+      if (parts[i][0] > expect) return false;
+      expect = Math.max(expect, parts[i][1] + 1);
+      if (expect > end) return true;
+    }
+    return expect > end;
+  }
+
+  function fmtMB(n) { return (n / 1048576).toFixed(1) + " MB"; }
+  function delay(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+  function metaUrl() {
+    return apkUrl + (apkUrl.indexOf("?") >= 0 ? "&" : "?") + "meta=1";
+  }
+  function safeFileName(name) {
+    var n = String(name || "洛水韩语.apk").replace(/[\\/:*?"<>|]/g, "").trim();
+    if (!n) n = "洛水韩语.apk";
+    if (!/\.apk$/i.test(n)) n += ".apk";
+    return n;
+  }
+  function showProgress(done, total, status) {
+    lastDone = done; lastTotal = total;
+    progressBox.hidden = false;
+    var pct = total > 0 ? Math.min(100, Math.floor(done * 100 / total)) : 0;
+    bar.style.width = pct + "%";
+    bar.setAttribute("aria-valuenow", String(pct));
+    pctEl.textContent = pct + "%";
+    bytesEl.textContent = total > 0
+      ? "已下载 " + fmtMB(done) + " / " + fmtMB(total)
+      : "准备下载…";
+    if (status != null) statusEl.textContent = status;
+  }
+  function setBusy(busy, label) {
+    downloading = busy;
+    dlBtn.classList.toggle("busy", busy);
+    dlBtn.setAttribute("aria-disabled", busy ? "true" : "false");
+    if (label) dlBtn.textContent = label;
+    cancelBtn.hidden = !busy;
+  }
+
+  function fetchMeta() {
+    return fetch(metaUrl(), { cache: "no-store" }).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (j) {
+        if (!r.ok || !j) throw new Error("读取安装包信息失败（" + r.status + "），请稍后重试。");
+        if (!j.uploaded) throw new Error("安装包还没准备好，请稍后再来下载，或先用网页版学习。");
+        if (!(Number(j.totalSize) > 0)) throw new Error("安装包信息不对，请稍后重试。");
+        return j;
+      });
+    });
+  }
+
+  /* 拉一段 [start,end]。回 {blob}；整包被服务端直接返回（200 且
+     大小等于总大小）时回 {whole:blob}；413 时回 {tooLarge:true}
+     让上层拆小；其余失败抛错由上层重试。 */
+  function fetchSegment(start, end, total) {
+    var opts = {
+      cache: "no-store",
+      headers: { "Range": "bytes=" + start + "-" + end }
+    };
+    if (controller) opts.signal = controller.signal;
+    return fetch(apkUrl, opts).then(function (r) {
+      if (r.status === 413) return { tooLarge: true };
+      if (r.status !== 206 && r.status !== 200) {
+        return r.json().catch(function () { return null; }).then(function (j) {
+          throw new Error((j && j.error) ||
+            ("下载失败（" + r.status + "），请检查网络后重试。"));
+        });
+      }
+      var range = r.headers.get("content-range") || "";
+      return r.blob().then(function (blob) {
+        if (r.status === 200) {
+          if (blob.size === total) return { whole: blob };
+          throw new Error("服务器没有按段返回数据，请稍后重试。");
+        }
+        var m = /^bytes\s+(\d+)-(\d+)\/(\d+)$/.exec(range.trim());
+        if (m && (Number(m[1]) !== start || Number(m[2]) !== end ||
+                  Number(m[3]) !== total)) {
+          throw new Error("下载段对不上，正在重试…");
+        }
+        if (blob.size !== end - start + 1) {
+          throw new Error("这一段没下完整，正在重试…");
+        }
+        return { blob: blob };
+      });
+    });
+  }
+
+  function verifySha(blob, sha256) {
+    if (!sha256 || !window.crypto || !crypto.subtle ||
+        typeof blob.arrayBuffer !== "function") {
+      return Promise.resolve(true);
+    }
+    return blob.arrayBuffer().then(function (buf) {
+      return crypto.subtle.digest("SHA-256", buf);
+    }).then(function (digest) {
+      var hex = Array.prototype.map.call(new Uint8Array(digest),
+        function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+      return hex === String(sha256).toLowerCase();
+    }).catch(function () { return true; }); /* 校验本身出错不拦下载 */
+  }
+
+  function triggerSave(blob, fileName) {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = URL.createObjectURL(blob);
+    saveLink.href = objectUrl;
+    saveLink.download = fileName;
+    saveLink.textContent = "点这里保存 " + fileName;
+    saveLink.classList.add("show");
+    var a = document.createElement("a");
+    a.href = objectUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function download() {
+    if (downloading) return;
+    cancelRequested = false;
+    controller = (typeof AbortController === "function")
+      ? new AbortController() : null;
+    setBusy(true, "正在准备下载…");
+    saveLink.classList.remove("show");
+    showProgress(0, 0, "正在读取安装包信息…");
+
+    fetchMeta().then(function (meta) {
+      var total = Number(meta.totalSize);
+      var fileName = safeFileName(meta.fileName);
+      var identity = total + "|" + (meta.sha256 || "") + "|" + fileName;
+      if (identity !== cachedIdentity) {
+        cachedParts = {};
+        cachedIdentity = identity;
+      }
+      sizeEl.textContent = "安装包约 " + fmtMB(total) +
+        (meta.versionName ? " · v" + meta.versionName : "");
+
+      /* 待拉段队列；已缓存的段直接计入进度（取消/失败后接着下） */
+      var queue = [];
+      for (var s = 0; s < total; s += SEGMENT) {
+        queue.push([s, Math.min(total - 1, s + SEGMENT - 1)]);
+      }
+      var doneBytes = cachedBytes();
+      setBusy(true, "正在下载…");
+      showProgress(doneBytes, total,
+        doneBytes > 0 ? "接着上次的进度继续下载…" : "正在分段下载，进度到 100% 自动保存。");
+
+      function next() {
+        if (cancelRequested) {
+          var err = new Error("cancelled");
+          err.cancelled = true;
+          throw err;
+        }
+        while (queue.length && isCovered(queue[0][0], queue[0][1])) {
+          queue.shift();
+        }
+        if (!queue.length) return Promise.resolve(null);
+        var seg = queue[0];
+        var start = seg[0], end = seg[1];
+
+        function attempt(n) {
+          return fetchSegment(start, end, total).then(function (res) {
+            if (res.tooLarge) {
+              if (end - start + 1 <= MIN_SEGMENT) {
+                throw new Error("服务器暂时不让下载，请稍后再试。");
+              }
+              /* 这一段还是太大：对半拆开，前半先拉 */
+              var mid = start + Math.floor((end - start + 1) / 2) - 1;
+              queue.splice(0, 1, [start, mid], [mid + 1, end]);
+              showProgress(doneBytes, total, "这一段太大，拆小了继续下载…");
+              return next();
+            }
+            if (res.whole) {
+              cachedParts = {};
+              cachePart(0, total - 1, res.whole);
+              doneBytes = total;
+              queue = [];
+              showProgress(doneBytes, total, "下载完成，正在保存…");
+              return null;
+            }
+            cachePart(start, end, res.blob);
+            doneBytes = cachedBytes();
+            queue.shift();
+            showProgress(doneBytes, total,
+              doneBytes >= total ? "下载完成，正在保存…"
+                                 : "正在分段下载，进度到 100% 自动保存。");
+            return next();
+          }).catch(function (e) {
+            if (cancelRequested || (e && e.name === "AbortError")) {
+              var err = new Error("cancelled");
+              err.cancelled = true;
+              throw err;
+            }
+            if (n < RETRIES) {
+              showProgress(doneBytes, total,
+                "网络有点不稳，正在重试这一段（" + n + "/" + RETRIES + "）…");
+              return delay(600 * n).then(function () {
+                if (cancelRequested) {
+                  var err = new Error("cancelled");
+                  err.cancelled = true;
+                  throw err;
+                }
+                return attempt(n + 1);
+              });
+            }
+            throw e;
+          });
+        }
+        return attempt(1);
+      }
+
+      return next().then(function () {
+        /* 按起始位置排序并核对整包连续无缺口，再拼 Blob */
+        var parts = Object.keys(cachedParts).map(function (key) {
+          var dash = key.indexOf("-");
+          return {
+            start: Number(key.slice(0, dash)),
+            end: Number(key.slice(dash + 1)),
+            blob: cachedParts[key]
+          };
+        }).sort(function (a, b) {
+          return a.start - b.start || b.end - a.end;
+        });
+        var expect = 0, blobs = [];
+        for (var i = 0; i < parts.length; i++) {
+          if (parts[i].end < expect) continue;   /* 已被前段覆盖 */
+          if (parts[i].start > expect ||
+              parts[i].blob.size !== parts[i].end - parts[i].start + 1) {
+            throw new Error("下载不完整，请再点一次继续下载。");
+          }
+          blobs.push(parts[i].start === expect ? parts[i].blob
+            : parts[i].blob.slice(expect - parts[i].start));
+          expect = parts[i].end + 1;
+        }
+        if (expect !== total) {
+          throw new Error("下载不完整，请再点一次继续下载。");
+        }
+        var blob = new Blob(blobs, { type: APK_TYPE });
+        showProgress(total, total, "正在校验安装包…");
+        return verifySha(blob, meta.sha256).then(function (ok) {
+          if (!ok) {
+            cachedParts = {};
+            cachedIdentity = "";
+            throw new Error("安装包校验没通过，请重新下载。");
+          }
+          triggerSave(blob, fileName);
+          showProgress(total, total,
+            "已开始保存 " + fileName + "。如果没看到下载，点下面绿色按钮保存；" +
+            "保存完点开安装，覆盖旧版即可，进度不会丢。");
+          setBusy(false, "重新下载安卓版 APK");
+        });
+      });
+    }).catch(function (e) {
+      if (e && e.cancelled) {
+        /* 保留已拉段与进度条位置，只改状态文案 */
+        var kept = cachedBytes();
+        showProgress(kept, lastTotal, "");
+        statusEl.textContent = kept > 0
+          ? "已取消。已下的 " + fmtMB(kept) + " 还留着，再点按钮接着下。"
+          : "已取消。再点按钮重新下载。";
+        setBusy(false, kept > 0 ? "继续下载安卓版 APK" : "下载安卓版 APK");
+        return;
+      }
+      progressBox.hidden = false;
+      statusEl.textContent = (e && e.message) ||
+        "下载失败，请检查网络后重试。";
+      setBusy(false, "重新下载安卓版 APK");
+    });
+  }
+
+  cancelBtn.addEventListener("click", function () {
+    cancelRequested = true;
+    if (controller) controller.abort();
+  });
+
+  var canSegmented = typeof fetch === "function" &&
+    typeof Blob === "function" &&
+    window.URL && typeof URL.createObjectURL === "function" &&
+    typeof Promise === "function";
+  if (canSegmented) {
+    dlBtn.addEventListener("click", function (ev) {
+      ev.preventDefault();   /* 不再整包直下（会 413），走分段拼 Blob */
+      download();
+    });
+  }
+  /* 不支持 fetch/Blob 的老浏览器保留按钮原 href 整包直下兜底。 */
+
+  fetch("version.json?t=" + Date.now()).then(function (r) {
+    return r.json();
+  }).then(function (j) {
+    document.getElementById("ver").textContent =
+      "最新版本 v" + j.versionName;
+    document.getElementById("notes").textContent = j.notes || "";
+    if (j.apkUrl) {
+      apkUrl = j.apkUrl;
+      dlBtn.href = j.apkUrl;
+    }
+  }).catch(function () {
+    document.getElementById("ver").textContent = "最新版本";
+  }).then(function () {
+    /* 提前读一次 meta，把安装包大小显示出来；失败不打扰，
+       点下载时还会再读并给出明确提示。 */
+    if (!canSegmented) return;
+    fetchMeta().then(function (meta) {
+      sizeEl.textContent = "安装包约 " + fmtMB(Number(meta.totalSize)) +
+        (meta.versionName ? " · v" + meta.versionName : "");
+    }).catch(function () { /* 静默 */ });
+  });
+})();
 </script>
 </body>
 </html>

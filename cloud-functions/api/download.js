@@ -5,8 +5,11 @@
      cloud-functions/api/download.js  ->  /api/download
    APK 约 46MB，超过 EdgeOne 单文件 25MiB 上限，不能当静态文件
    放进仓库/zip。改成：APK 切成 2MiB 一片存进 Blob，下载时
-   本函数逐片读出、流式拼回，用户点 https://hanyu.qcxz.cn/api/download
-   直接在本域名下下载，不跳 GitHub、不跳旧云托管。
+   本函数逐片读出、流式拼回。注意整包响应约 46MB 超过 EdgeOne
+   网关上限会被回 413，所以下载入口是 update.html：点击后先读
+   ?meta=1，再用 Range 头按 2MiB 一段逐段拉本接口、浏览器里拼
+   Blob 保存并显示进度（见 update.html）。用户在本域名下下载，
+   不跳 GitHub、不跳旧云托管；不要把本接口整包直链发给用户点。
 
    接口：
      GET  /api/download          流式返回 APK（支持 Range 断点续传、
