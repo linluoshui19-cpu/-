@@ -39,7 +39,7 @@
 
 import { getStore } from "@edgeone/pages-blob";
 
-const BLOB_STORE_NAME = "hanyu-download-v2";
+const BLOB_STORE_NAME = "hanyu-download";
 const META_KEY = "apk_meta";
 const CHUNK_PREFIX = "apk_chunk_";
 const MAX_CHUNK_RAW = 4 * 1024 * 1024; /* 单片原始字节上限（默认切 2MiB） */
@@ -328,7 +328,7 @@ export async function onRequest(context) {
     }
     return fail("只支持 GET / HEAD / POST。", "method_not_allowed", 405);
   } catch (e) {
-    return json({ ok: false, error: "云端出错了，请稍后再试。", code: "server_error", detail: String((e && e.message) || e).slice(0, 500) }, 500);
+    return fail("云端出错了，请稍后再试。", "server_error", 500);
   }
 }
 export const onRequestGet = onRequest;
