@@ -1,4 +1,21 @@
-# 洛水韩语 v1.24 · EdgeOne 部署说明（Blob 版，只走新站）
+# 洛水韩语 v1.27 · EdgeOne 部署说明（Blob 版，只走新站）
+
+**v1.27 变化（发音定版，网页和 App 同步这一版）**
+
+- 单词、例句、搭配、语法例句全部自己生成、同一个声音：
+  单词 ko-new18-1..16.mp3（775 词，k/t/g 强收音 104 词尾音
+  收住不发出来）+ 例句/搭配/语法例句 ko-ex-1..16.mp3
+  （去重 2225 条逐条重新生成，索引 ko-ex-audio.js）。
+  老师/教材原音与旧录音（ko-audio / ko-textbook / ko-rerun /
+  ko-fix / ko-new-9..16）整套移除，播放不回退别人的语音。
+- 版本同步：app.js WEB_VERSION 1.27、version.json
+  versionName/webVersion 1.27、versionCode 28（上一版 APK
+  1.25 / 27）、APK versionName 1.27 / versionCode 28
+  （同签名覆盖安装）。发版仍是：部署整站 zip + 分片上传
+  v1.27 APK（--version-name 1.27 --version-code 28）。
+- 官方曲库新增 10 个白噪音环境音，导入本地音乐修复，
+  没必要公示的信息隐藏（音乐授权折叠等）一并在这一版。
+
 
 整站（页面 + 账号/评论云数据库）搬到 EdgeOne Makers
 （GitHub 仓库 + EdgeOne 部署，域名 hanyu.qcxz.cn）。

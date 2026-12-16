@@ -1,1 +1,9 @@
-{"apkUrl": "https://hanyu.qcxz.cn/api/download", "downloadPageUrl": "https://hanyu.qcxz.cn/update.html", "forceUpdate": false, "notes": "第1–8课71条教材音频整合拼接，单词例句发音按教材原声纠正；语法区升级为同级模块，每课语法点写明；修复选对后点错选项判错的bug。搬站奖励500洛币还没领的登录自动到账。", "versionCode": 27, "versionName": "1.25", "webVersion": "1.25"}
+{
+  "apkUrl": "https://hanyu.qcxz.cn/api/download",
+  "downloadPageUrl": "https://hanyu.qcxz.cn/update.html",
+  "forceUpdate": false,
+  "notes": "发音定版：775个单词、全部例句和搭配都换成我们自己生成的发音，同一个声音，不再用老师/教材原音和旧录音。带k/t/g强收音的104个词尾音只收住不发出来。网页版和App同步这一版。",
+  "versionCode": 28,
+  "versionName": "1.27",
+  "webVersion": "1.27"
+}

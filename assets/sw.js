@@ -4,13 +4,16 @@
    Service-Worker-Allowed: / 头）；若把整个站点自托管，把本文件移到
    站点根目录并把注册路径改成 sw.js，即可获得完整离线能力。
    注册失败时页面还会用 Cache API 预缓存同一批文件兜底。 */
-var CACHE = "hanyu-pwa-v9";
+/* v14：单词+例句+搭配全部自己生成（v1.27 定版），升缓存避免播到旧音频 */
+var CACHE = "hanyu-pwa-v14";
 var PRECACHE = [
   "../index.html",
   "app.css",
   "native-bridge.js",
   "cover.js",
   "data.js",
+  "ko-new-review.js",
+  "ko-ex-audio.js",
   "app.js",
   "manifest.webmanifest",
   "apple-touch-icon.png",
@@ -33,14 +36,6 @@ var PRECACHE = [
   "avatar-starry.webp",
   "avatar-yellow.webp",
   "cover.webp",
-  "ko-fix-coex.mp3",
-  "ko-fix-daehangno.mp3",
-  "ko-fix-hoju.mp3",
-  "ko-fix-jungguk.mp3",
-  "ko-fix-monggo.mp3",
-  "ko-fix-myeongdong-v124.mp3",
-  "ko-fix-peurangseu.mp3",
-  "ko-fix-reosia.mp3",
   "favicon-32.png",
   "icon-192.png",
   "icon-512.png",

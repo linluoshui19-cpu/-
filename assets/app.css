@@ -1086,6 +1086,9 @@ html[data-bg-tone="light"] .avatar-buy.using{color:#1f7a5c;}
 .bgm-vol{display:flex;align-items:center;gap:.75rem;margin-top:.25rem;}
 .bgm-vol input[type="range"]{flex:1;min-height:44px;accent-color:var(--accent);}
 .bgm-credit{margin:.75rem 0 0;font-size:.75rem;line-height:1.7;color:var(--ink-soft);}
+.bgm-credit summary{cursor:pointer;min-height:44px;display:flex;align-items:center;
+  font-size:.8125rem;font-weight:600;color:var(--ink-soft);}
+.bgm-credit p{margin:0;}
 .bgm-credit a{color:var(--accent);font-weight:600;}
 /* ---- 复习关卡标签 ---- */
 .round-chip{display:inline-flex;align-items:center;gap:.375rem;border-radius:999px;background:var(--accent-soft);
@@ -1104,3 +1107,43 @@ html[data-bg-tone="light"] .avatar-buy.using{color:#1f7a5c;}
 #cover-splash .cover-main{object-fit:contain;}
 #cover-splash.hide{opacity:0;pointer-events:none;}
 @media (prefers-reduced-motion: reduce){#cover-splash{transition:none;}}
+/* 读音公告横幅 + 新发音试听页（v1.26） */
+.pronounce-warn{position:relative;z-index:2;display:flex;gap:.625rem;align-items:flex-start;text-align:left;
+  width:calc(100% - 2rem);max-width:46rem;margin:.85rem auto 0;padding:.8rem 1rem;border-radius:1rem;
+  background:rgba(217,83,79,.14);border:1px solid rgba(217,83,79,.45);color:var(--text);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);font-size:.9375rem;line-height:1.5;}
+.pronounce-warn svg{flex-shrink:0;color:var(--danger);margin-top:.15rem;}
+.pronounce-warn-sub{display:block;margin-top:.15rem;font-size:.8125rem;color:var(--dim);line-height:1.55;}
+@media(min-width:640px){.pronounce-warn{width:calc(100% - 5rem);}}
+.ar-actions{display:flex;flex-wrap:wrap;gap:.625rem;margin-top:.875rem;}
+.ar-tabs{display:flex;flex-wrap:wrap;gap:.4375rem;margin-top:1rem;}
+.ar-tab{min-height:40px;padding:.45rem .8rem;border-radius:999px;background:var(--glass);
+  border:1px solid var(--border);color:var(--text);font-size:.875rem;font-weight:600;}
+.ar-tab.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent);}
+.ar-new{margin-left:.35rem;padding:.05rem .4rem;border-radius:999px;font-size:.6875rem;font-weight:700;
+  background:rgba(31,122,92,.16);color:#1f7a5c;vertical-align:.08em;}
+.ar-tab.on .ar-new{background:rgba(255,255,255,.28);color:inherit;}
+@media (prefers-color-scheme:dark){.ar-new{background:rgba(95,211,165,.2);color:#8fe3c0;}}
+.ar-download{text-decoration:none;color:var(--text);min-height:44px;}
+.ar-kt{margin-left:.45rem;padding:.05rem .4rem;border-radius:999px;font-size:.6875rem;font-weight:700;
+  background:rgba(217,119,6,.16);color:#b45309;vertical-align:.08em;white-space:nowrap;}
+@media (prefers-color-scheme:dark){.ar-kt{background:rgba(251,191,36,.18);color:#fcd34d;}}
+.ar-trial{margin-top:.875rem;padding:.875rem 1rem;border-radius:1rem;background:var(--accent-soft);
+  border:1px solid var(--accent);display:flex;flex-wrap:wrap;align-items:center;gap:.75rem 1rem;}
+.ar-trial-main{flex:1;min-width:min(16rem,100%);display:flex;flex-direction:column;gap:.25rem;line-height:1.55;}
+.ar-trial-btns{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;}
+.ar-list{margin-top:1rem;display:flex;flex-direction:column;gap:.5rem;padding-bottom:1rem;}
+.ar-row{display:flex;align-items:center;gap:.75rem;padding:.7rem .875rem;border-radius:1rem;
+  background:var(--glass);border:1px solid var(--border);}
+.ar-row.playing{border-color:var(--accent);background:var(--accent-soft);}
+.ar-row.bad{border-color:var(--danger);}
+.ar-idx{flex-shrink:0;width:1.75rem;text-align:right;color:var(--dim);font-size:.8125rem;}
+.ar-word{flex:1;min-width:0;display:flex;flex-direction:column;gap:.1rem;}
+.ar-word b{font-size:1.125rem;line-height:1.35;overflow-wrap:anywhere;}
+.ar-play{flex-shrink:0;display:inline-flex;align-items:center;gap:.375rem;min-height:44px;
+  padding:.55rem 1rem;border-radius:999px;background:var(--accent);color:var(--on-accent);
+  font-weight:700;font-size:.9375rem;}
+.ar-missing{flex-shrink:0;color:var(--danger);font-size:.875rem;font-weight:600;}
+.ar-mark{flex-shrink:0;min-height:44px;padding:.55rem .8rem;border-radius:999px;
+  border:1px solid var(--border);background:transparent;color:var(--dim);font-size:.875rem;font-weight:600;}
+.ar-mark.on{background:var(--danger);border-color:var(--danger);color:#fff;}

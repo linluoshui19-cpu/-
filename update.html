@@ -53,8 +53,14 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
    再用 Range 头按 2MiB 一段逐段拉（每段响应只有 2MiB，不触发
    413；万一某段仍回 413 就自动对半拆小再拉），全部拉完在浏览器
    里拼成 Blob 触发保存。进度条按已拉字节显示；某段失败自动重试，
-   中途取消/失败后已拉的段留在本页，再点可接着下。版本号读
-   version.json（当前 v1.24），本页不写死版本。安卓 App v1.24
+   中途取消/失败后已拉的段留在本页，再点可接着下。
+   已下载状态持久化（2026-12-16 修「下好切出去回来又让重新下」）：
+   每段同时存进 IndexedDB、状态记 localStorage；切出去页面被
+   浏览器回收或刷新后，回来自动恢复——下完的直接显示「已下载
+   好」并给出保存按钮（从存好的段拼包，不重新下载），没下完的
+   显示已下进度、点按钮接着下。换了新安装包（identity 变）旧段
+   作废。版本号读
+   version.json（当前 v1.27），本页不写死版本。安卓 App v1.27
    起更新走应用内分段下载，本页留给旧版 App 和新装用户。 */
 (function () {
   var SEGMENT = 2 * 1024 * 1024;      /* 每段 2MiB，与服务端分片对齐 */
@@ -82,16 +88,117 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
   var cachedParts = {};
   var cachedIdentity = "";
   var lastDone = 0, lastTotal = 0;
+  var restoredIdentity = "";   /* 已从 IndexedDB 恢复过的 identity */
+
+  /* ---------- 已下载状态持久化（IndexedDB 存段 + localStorage 记状态） ---------- */
+  var LS_KEY = "luoshui-apk-download";
+  function lsRead() {
+    try { return JSON.parse(localStorage.getItem(LS_KEY) || "null"); }
+    catch (e) { return null; }
+  }
+  function lsWrite(rec) {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(rec)); } catch (e) {}
+  }
+  function rememberState(identity, total, fileName, versionName, complete) {
+    lsWrite({
+      identity: identity, total: total, fileName: fileName,
+      versionName: versionName || "", doneBytes: cachedBytes(),
+      complete: !!complete, ts: Date.now()
+    });
+  }
+  var idbPromise = null;
+  function idb() {
+    if (idbPromise) return idbPromise;
+    idbPromise = new Promise(function (resolve) {
+      if (!window.indexedDB) { resolve(null); return; }
+      var req;
+      try { req = indexedDB.open("luoshui-apk-download", 1); }
+      catch (e) { resolve(null); return; }
+      req.onupgradeneeded = function () {
+        req.result.createObjectStore("parts", { keyPath: "key" });
+      };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { resolve(null); };
+      req.onblocked = function () { resolve(null); };
+    });
+    return idbPromise;
+  }
+  function idbPut(identity, start, end, blob) {
+    return idb().then(function (db) {
+      if (!db) return;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction("parts", "readwrite");
+          tx.objectStore("parts").put({
+            key: identity + "|" + start + "-" + end,
+            identity: identity, start: start, end: end, blob: blob
+          });
+          tx.oncomplete = function () { resolve(); };
+          tx.onerror = function () { resolve(); };  /* 存不下不拦下载 */
+          tx.onabort = function () { resolve(); };
+        } catch (e) { resolve(); }
+      });
+    });
+  }
+  function idbClearExcept(identity) {
+    return idb().then(function (db) {
+      if (!db) return;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction("parts", "readwrite");
+          var store = tx.objectStore("parts");
+          var cur = store.openCursor();
+          cur.onsuccess = function () {
+            var c = cur.result;
+            if (!c) return;
+            if (c.value.identity !== identity) c.delete();
+            c.continue();
+          };
+          tx.oncomplete = function () { resolve(); };
+          tx.onerror = function () { resolve(); };
+        } catch (e) { resolve(); }
+      });
+    });
+  }
+  /* 把存好的段读回内存缓存（只读 identity 对得上的） */
+  function idbLoad(identity) {
+    return idb().then(function (db) {
+      if (!db) return 0;
+      return new Promise(function (resolve) {
+        var loaded = 0;
+        try {
+          var tx = db.transaction("parts", "readonly");
+          var cur = tx.objectStore("parts").openCursor();
+          cur.onsuccess = function () {
+            var c = cur.result;
+            if (!c) return;
+            var v = c.value;
+            if (v.identity === identity && v.blob &&
+                v.blob.size === v.end - v.start + 1) {
+              cachePart(v.start, v.end, v.blob, true);
+              loaded += v.blob.size;
+            }
+            c.continue();
+          };
+          tx.oncomplete = function () { resolve(loaded); };
+          tx.onerror = function () { resolve(loaded); };
+        } catch (e) { resolve(loaded); }
+      });
+    });
+  }
 
   /* 存一段进缓存：先删掉与它重叠的旧段（413 拆小后又整段下到
      时新旧段会重叠），保证缓存里永远不重叠、拼包不打架。 */
-  function cachePart(start, end, blob) {
+  function cachePart(start, end, blob, skipPersist) {
     Object.keys(cachedParts).forEach(function (key) {
       var dash = key.indexOf("-");
       var ks = Number(key.slice(0, dash)), ke = Number(key.slice(dash + 1));
       if (ks <= end && ke >= start) delete cachedParts[key];
     });
     cachedParts[start + "-" + end] = blob;
+    if (!skipPersist && cachedIdentity) {
+      idbPut(cachedIdentity, start, end, blob);
+    }
   }
   function cachedBytes() {
     var sum = 0;
@@ -210,6 +317,33 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
     }).catch(function () { return true; }); /* 校验本身出错不拦下载 */
   }
 
+  /* 把缓存段按序拼成整包 Blob；有缺口回 null */
+  function assembleBlob(total) {
+    var parts = Object.keys(cachedParts).map(function (key) {
+      var dash = key.indexOf("-");
+      return {
+        start: Number(key.slice(0, dash)),
+        end: Number(key.slice(dash + 1)),
+        blob: cachedParts[key]
+      };
+    }).sort(function (a, b) {
+      return a.start - b.start || b.end - a.end;
+    });
+    var expect = 0, blobs = [];
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].end < expect) continue;   /* 已被前段覆盖 */
+      if (parts[i].start > expect ||
+          parts[i].blob.size !== parts[i].end - parts[i].start + 1) {
+        return null;
+      }
+      blobs.push(parts[i].start === expect ? parts[i].blob
+        : parts[i].blob.slice(expect - parts[i].start));
+      expect = parts[i].end + 1;
+    }
+    if (expect !== total) return null;
+    return new Blob(blobs, { type: APK_TYPE });
+  }
+
   function triggerSave(blob, fileName) {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = URL.createObjectURL(blob);
@@ -241,7 +375,19 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
       if (identity !== cachedIdentity) {
         cachedParts = {};
         cachedIdentity = identity;
+        restoredIdentity = "";
+        idbClearExcept(identity);
       }
+      /* 切出去回来/刷新后：先把存好的段读回来，下完的直接拼包
+         保存、没下完的接着下，都不重新下载已有的部分。 */
+      var restoreStep = (restoredIdentity === identity)
+        ? Promise.resolve()
+        : idbLoad(identity).then(function () {
+            restoredIdentity = identity;
+          });
+      return restoreStep.then(function () {
+      rememberState(identity, total, fileName, meta.versionName,
+        cachedBytes() >= total);
       sizeEl.textContent = "安装包约 " + fmtMB(total) +
         (meta.versionName ? " · v" + meta.versionName : "");
 
@@ -290,6 +436,8 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
             }
             cachePart(start, end, res.blob);
             doneBytes = cachedBytes();
+            rememberState(identity, total, fileName, meta.versionName,
+              doneBytes >= total);
             queue.shift();
             showProgress(doneBytes, total,
               doneBytes >= total ? "下载完成，正在保存…"
@@ -320,45 +468,28 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
       }
 
       return next().then(function () {
-        /* 按起始位置排序并核对整包连续无缺口，再拼 Blob */
-        var parts = Object.keys(cachedParts).map(function (key) {
-          var dash = key.indexOf("-");
-          return {
-            start: Number(key.slice(0, dash)),
-            end: Number(key.slice(dash + 1)),
-            blob: cachedParts[key]
-          };
-        }).sort(function (a, b) {
-          return a.start - b.start || b.end - a.end;
-        });
-        var expect = 0, blobs = [];
-        for (var i = 0; i < parts.length; i++) {
-          if (parts[i].end < expect) continue;   /* 已被前段覆盖 */
-          if (parts[i].start > expect ||
-              parts[i].blob.size !== parts[i].end - parts[i].start + 1) {
-            throw new Error("下载不完整，请再点一次继续下载。");
-          }
-          blobs.push(parts[i].start === expect ? parts[i].blob
-            : parts[i].blob.slice(expect - parts[i].start));
-          expect = parts[i].end + 1;
-        }
-        if (expect !== total) {
+        var blob = assembleBlob(total);
+        if (!blob) {
           throw new Error("下载不完整，请再点一次继续下载。");
         }
-        var blob = new Blob(blobs, { type: APK_TYPE });
         showProgress(total, total, "正在校验安装包…");
         return verifySha(blob, meta.sha256).then(function (ok) {
           if (!ok) {
             cachedParts = {};
             cachedIdentity = "";
+            restoredIdentity = "";
+            idbClearExcept("");
+            try { localStorage.removeItem(LS_KEY); } catch (e) {}
             throw new Error("安装包校验没通过，请重新下载。");
           }
+          rememberState(identity, total, fileName, meta.versionName, true);
           triggerSave(blob, fileName);
           showProgress(total, total,
             "已开始保存 " + fileName + "。如果没看到下载，点下面绿色按钮保存；" +
             "保存完点开安装，覆盖旧版即可，进度不会丢。");
           setBusy(false, "重新下载安卓版 APK");
         });
+      });
       });
     }).catch(function (e) {
       if (e && e.cancelled) {
@@ -412,8 +543,53 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
        点下载时还会再读并给出明确提示。 */
     if (!canSegmented) return;
     fetchMeta().then(function (meta) {
-      sizeEl.textContent = "安装包约 " + fmtMB(Number(meta.totalSize)) +
+      var total = Number(meta.totalSize);
+      var fileName = safeFileName(meta.fileName);
+      sizeEl.textContent = "安装包约 " + fmtMB(total) +
         (meta.versionName ? " · v" + meta.versionName : "");
+      /* 恢复已下载状态：下好过就直接给保存入口，不让重新下载 */
+      var identity = total + "|" + (meta.sha256 || "") + "|" + fileName;
+      cachedIdentity = identity;
+      return idbLoad(identity).then(function () {
+        restoredIdentity = identity;
+        idbClearExcept(identity);
+        var done = cachedBytes();
+        if (done >= total) {
+          var blob = assembleBlob(total);
+          if (blob) {
+            return verifySha(blob, meta.sha256).then(function (ok) {
+              if (!ok) return;
+              if (objectUrl) URL.revokeObjectURL(objectUrl);
+              objectUrl = URL.createObjectURL(blob);
+              saveLink.href = objectUrl;
+              saveLink.download = fileName;
+              saveLink.textContent = "安装包已下载好，点这里保存 " + fileName;
+              saveLink.classList.add("show");
+              showProgress(total, total,
+                "这个安装包已经下载好了，不用重新下载。点下面绿色按钮" +
+                "保存，保存完点开安装，覆盖旧版即可，进度不会丢。");
+              setBusy(false, "重新下载安卓版 APK");
+              rememberState(identity, total, fileName,
+                meta.versionName, true);
+            });
+          }
+        } else if (done > 0) {
+          showProgress(done, total,
+            "上次已下载 " + fmtMB(done) + "，还留着。点按钮接着下，" +
+            "不用从头来。");
+          setBusy(false, "继续下载安卓版 APK");
+        } else {
+          /* 段没存住（浏览器清了缓存）但状态记得下完过：提醒去
+             下载文件夹找，别闷头重新下 */
+          var rec = lsRead();
+          if (rec && rec.identity === identity && rec.complete) {
+            showProgress(total, total,
+              "这个安装包之前已经下载好了，先去手机「下载」文件夹" +
+              "找 " + fileName + " 点开安装；找不到再点下面重新下载。");
+            setBusy(false, "重新下载安卓版 APK");
+          }
+        }
+      });
     }).catch(function () { /* 静默 */ });
   });
 })();

@@ -19,7 +19,45 @@
      加载顺序不能换：原生桥 → 样式 → 封面 → 词库数据 → 主程序。
      v1.24 起安卓 App 应用内更新：壳查 version.json，有新版在
      App 内 Range 分段下载 APK（进度/重试/断点续下/sha256 校验）
-     后调起安装，不跳浏览器；旧壳仍跳下载页装这一版。 -->
+     后调起安装，不跳浏览器；旧壳仍跳下载页装这一版。
+     v1.27（攒着未上传）：第1–8课 421 词发音全部自己重新生成
+     （assets/ko-new18-*.mp3），试听页呈现 + 语音包
+     第1–8课语音包下载（后合并进第1–16课包）；确认通过前
+     不替换学习里的正式发音，读音公告继续挂着。同日 k/t 尾音
+     修正：带 k/t 收尾的 50 词重新生成、尾音收住不发出来，
+     国籍单独试听 assets/ko-trial-gukjeok.mp3 先给用户听。
+     国籍流畅版（2026-12-16，用户反馈上一版音没问题但太奇怪
+     很卡顿）：整词一次生成、不拼接不截断，只收中间闭口空白，
+     两音节都向下、ㄱ舌根抵软腭收住不送气、k 尾音不发出来；
+     方式与发音规则记在 ko-new-review.js 的 redo18.ktFix.method。
+     用户确认国籍后，其余 49 个 k/t 尾音词已同日按此方式全部
+     改完并同步进第1–8课连读包与语音包试听，未上传正式站。
+     试听反馈（2026-12-16）：무엇/영국/공책 音高上扬，已重新
+     生成向下调版（基频实测见 ko-new-review.js 的
+     redo18.ktFix.toneFix3），同步第1/2课连读包与语音包。
+     同日修复导入本地音乐还是导入不了（arrayBuffer 失败退
+     FileReader、accept 只留干净 audio/*、input/change 双接、
+     本机存储超时不卡死），官方曲库新增 10 个系统合成白噪音
+     环境音（assets/amb-*.mp3，雨声/海浪/溪流/粉红/棕噪音等，
+     60 秒无缝循环、平缓和谐）。
+     同日隐藏没必要公示的信息（用户截图例）：设置里音乐授权长文
+     收进默认折叠的「音乐授权」（CC BY 署名保留、点开看），曲目行
+     不再逐首带署名小字；语法区拼接长音频位置日志本版已不渲染
+     （AUDIO_STUDY 数据留文件里、页面不公示），复核确认无残留。
+     同日发音定版（用户定）：在今早音频/zip语音包基础上改，不再
+     使用之前别人的语音（老师/教材原音仅供学习参考）；排查全部
+     775词，k/t/g强收音104词全部按规则改好（第1–8课50词保持
+     zip原样、第9–16课54词补齐），其余自己生成的词不改；学习里
+     单词发音换成这一套，语音包扩到第1–16课全部775词
+     （assets/luoshui-voicepack-l1-16-v127.zip），不遗留。
+     例句定版（2026-12-16 同日，用户定）：例句、搭配、语法例句
+     全部逐条重新生成（assets/ko-ex-<课>-<包>.mp3 共33包 + 索引
+     assets/ko-ex-audio.js，去重2225条，与单词重合8条走单词
+     音频），和单词同一个声音；老师/教材原音与旧录音
+     （ko-audio/ko-textbook/ko-rerun/ko-fix/ko-new-9..16）
+     整套移除，播放不回退别人的语音、不用系统语音包。
+     v1.27 为发音定版，网页与 App 同步这一版
+     （version.json 1.27 / versionCode 28）。 -->
 <script src="assets/native-bridge.js"></script>
 <!-- PWA / iPhone 添加到主屏幕：全屏、한 图标、启动图 -->
 <link rel="manifest" href="assets/manifest.webmanifest" />
@@ -50,6 +88,8 @@
 <script src="assets/cover.js"></script>
 <div id="app"></div>
 <script src="assets/data.js"></script>
+<script src="assets/ko-new-review.js"></script>
+<script src="assets/ko-ex-audio.js"></script>
 <script src="assets/app.js"></script>
 </body>
 </html>
