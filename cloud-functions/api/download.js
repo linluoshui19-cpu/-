@@ -39,7 +39,7 @@
 
 import { getStore } from "@edgeone/pages-blob";
 
-const BLOB_STORE_NAME = "hanyu-download";
+const BLOB_STORE_NAME = "hanyu-download-v2";
 const META_KEY = "apk_meta";
 const CHUNK_PREFIX = "apk_chunk_";
 const MAX_CHUNK_RAW = 4 * 1024 * 1024; /* 单片原始字节上限（默认切 2MiB） */
