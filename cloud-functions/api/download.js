@@ -328,7 +328,7 @@ export async function onRequest(context) {
     }
     return fail("只支持 GET / HEAD / POST。", "method_not_allowed", 405);
   } catch (e) {
-    return fail("云端出错了，请稍后再试。", "server_error", 500);
+    return json({ ok: false, error: "云端出错了，请稍后再试。", code: "server_error", detail: String((e && e.message) || e).slice(0, 500) }, 500);
   }
 }
 export const onRequestGet = onRequest;
