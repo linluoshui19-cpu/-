@@ -2917,15 +2917,15 @@ function settings() { return DB.settings; }
    单文件都小于 20MiB；APK 内 assets 同步同一套文件离线可用）。
    这样还停在旧页面（内嵌旧版本号）的用户会看到提示条，点刷新
    拿到内嵌新版本号的页面后提示条自动消失；若忘了改这里，
-   刷新后还会再弹提示条。本版内嵌 1.29，
-   发版时 version.json 与 APK 版本号同步改成 1.29（versionCode 30，
-   上一版是 1.28 / versionCode 29）。
+   刷新后还会再弹提示条。本版内嵌 1.30，
+   发版时 version.json 与 APK 版本号同步改成 1.30（versionCode 31，
+   上一版是 1.29 / versionCode 30）。
    ★ 发版时同步改 UPDATE_NOTICE_ITEMS ★：把本次更新说明写进下面
    的常量（和 WEB_VERSION 一起改），并在 UPDATE_HISTORY 最前面
    加一条新版记录；用户更新后第一次打开主页，会先弹出只讲
    当前版的「更新公告 vX」，点「知道了」后记住已看版本，
    同一版本不再弹；设置「更新公告」一栏点开可看历代更新。 */
-var WEB_VERSION = "1.29";
+var WEB_VERSION = "1.30";
 /* 本次公告说明：随 WEB_VERSION 一起改。
    搬站奖励还没领的照常领：登录自动到账，弹窗下方奖励卡
    （见 moveRewardCardHTML）显示到账状态。
@@ -2944,16 +2944,20 @@ var WEB_VERSION = "1.29";
    交卷判分 + 错题回顾 + 每课每方向成绩 DB.writeStats，写一半
    刷新靠会话快照恢复）；听写同样只用 PDF 单词。 */
 var UPDATE_NOTICE_ITEMS = [
-  "单词发音全部去 NAVER 词典核对、重新跑了一遍：第1–16课全部 775 个词逐个查了 NAVER 词典的标准发音，再按核对到的读音用我们自己的声音重新生成。644 个词在 NAVER 里有词条（609 个词典直接标了读音），短语、专名这些没有整条词条的，就逐个词核对再按韩语标准音变定读音。",
-  "有 220 个词的实际读音和拼写不一样，这次都按标准读音改了：比如 약국（药店）读作 [약꾹]、한국어（韩国语）读作 [한구거]、읽다（读）读作 [익따]、같이（一起）读作 [가치]、대학로（大学路）读作 [대항노]。这 220 个词在试听页都标了「读作」，可以对着听。",
-  "语调和收音照旧：全部向下读，带 k/t/g 强收音的词尾音只收住口型、不发出来。以后每个新读音都会先去 NAVER 核对再生成。试听页可以逐个听全部 775 个词、标记有问题的词，还能下载新版第1–16课语音包（整课连读、逐词音频、带标准发音的单词清单）。例句和搭配的发音这一版没动，还是同一个声音。",
-  "背景音乐导入加了「导入自检」：在设置「背景音乐」里点一下，就会真试导入一首歌、存进本机、进播放列表、试播，验完自动删掉，通过了会明确告诉你。这一版发之前已经自己试导入过、确认成功才发的；以后要是导入出问题，先点自检看卡在哪一步。"
+  "主页清理干净了：之前占在主页上的横幅和「下载离线版」按钮都拿掉了，主页只留签到、洛币、日常学习、每课学习和复习，打开就是干净的。",
+  "App 里设置也清爽了：下载离线版、iPhone 添加到主屏幕这些网页版才用的栏，在 App 里不再显示；课卡上的字也不会再溢出来。"
 ];
 /* 历代更新（新到旧）：设置「更新公告」点开看这个列表；
    发版时在最前面加一条，当前版那条直接用上面的
    UPDATE_NOTICE_ITEMS，保证主页弹窗和列表里写的一致。 */
 var UPDATE_HISTORY = [
-  { version: "1.29", items: UPDATE_NOTICE_ITEMS },
+  { version: "1.30", items: UPDATE_NOTICE_ITEMS },
+  { version: "1.29", items: [
+  "单词发音全部去 NAVER 词典核对、重新跑了一遍：第1–16课全部 775 个词逐个查了 NAVER 词典的标准发音，再按核对到的读音用我们自己的声音重新生成。644 个词在 NAVER 里有词条（609 个词典直接标了读音），短语、专名这些没有整条词条的，就逐个词核对再按韩语标准音变定读音。",
+  "有 220 个词的实际读音和拼写不一样，这次都按标准读音改了：比如 약국（药店）读作 [약꾹]、한국어（韩国语）读作 [한구거]、읽다（读）读作 [익따]、같이（一起）读作 [가치]、대학로（大学路）读作 [대항노]。这 220 个词在试听页都标了「读作」，可以对着听。",
+  "语调和收音照旧：全部向下读，带 k/t/g 强收音的词尾音只收住口型、不发出来。以后每个新读音都会先去 NAVER 核对再生成。试听页可以逐个听全部 775 个词、标记有问题的词，还能下载新版第1–16课语音包（整课连读、逐词音频、带标准发音的单词清单）。例句和搭配的发音这一版没动，还是同一个声音。",
+  "背景音乐导入加了「导入自检」：在设置「背景音乐」里点一下，就会真试导入一首歌、存进本机、进播放列表、试播，验完自动删掉，通过了会明确告诉你。这一版发之前已经自己试导入过、确认成功才发的；以后要是导入出问题，先点自检看卡在哪一步。"
+] },
   { version: "1.28", items: [
   "新增默写模式：主页「每课学习」里点「默写」，整课一张默写纸。两种方向都能默——看中文默韩文、看韩文默中文意思；只用单词表里的词，默认按单词表的顺序，也可以打乱。写完交卷判分，错的标出正确答案，还能只看错题、再默一遍或换个方向。",
   "默写判题不较真标点：中文意思写任一义项都算对（比如「教；教授」写「教」就行），括号里的字可写可不写；韩文拼写和听写用同一套判题标准。每一课每个方向的成绩都会记下来，选课时能看到上次和最好的正确率。",
@@ -3246,6 +3250,17 @@ function nativeUpdate() {
     var n = window.NativeUpdate;
     return (n && typeof n.check === "function") ? n : null;
   } catch (e) { return null; }
+}
+/* 是不是安卓 App 端：壳注入的 NativeUpdate / NativeHttp 桥，
+   或 APK 里本地 file:// 页面。App 端不显示网页版才有的东西
+   （下载离线版、iPhone 添加到主屏幕等）。 */
+function isNativeApp() {
+  try {
+    if (nativeUpdate()) return true;
+    var h = window.NativeHttp;
+    if (h && typeof h.request === "function") return true;
+    return window.location.protocol === "file:";
+  } catch (e) { return false; }
 }
 function currentVersionLabel() {
   var n = nativeUpdate();
@@ -3612,9 +3627,9 @@ function homeHTML() {
         "<span>" + esc(myName) + (myUid ? " · UID " + esc(myUid) : "") + "</span>"
       : icon("user", 16) + "<span>登录 / 注册</span>") +
     "</button>" +
-    (STANDALONE ? "" :
-      '<button type="button" class="download-btn" aria-label="下载离线版到电脑或手机" data-action="export">' +
-      icon("download", 16) + (UI.exporting ? "打包中…" : "下载离线版") + "</button>") +
+    /* 主页不挂「下载离线版」（2026-12-16 用户定：没说要出现的东西
+       不要出现在主页，App端更不该有；网页版要下离线版去设置
+       「下载与数据」）。发音公告横幅同理已撤，见下面 study-zone 前。 */
     '<div class="checkin-zone">' +
     '<button type="button" class="checkin-card" aria-label="' +
     (!checked ? "签到，奖励50洛币" : !claimed ? "已签到，领取50洛币签到奖励" : "已签到，查看签到日历") +
@@ -3636,11 +3651,10 @@ function homeHTML() {
     '<span class="dim">再学 ' + coinNextIn() + ' 个新词 +10</span>' +
     '<span class="dim">' + (avatarFreeAvailable() ? "免费选形象 ›" : "形象 · 明细 ›") + "</span></button>" +
     "</div>" +
-    '<button type="button" class="pronounce-warn" data-action="nav" data-view="audioreview" ' +
-    'aria-label="775个单词发音已全部去NAVER词典核对并重新生成，点此逐个试听并下载第1到16课语音包">' +
-    icon("volume", 18) +
-    '<span><b>775 个单词发音已全部去 NAVER 核对重跑</b>' +
-    '<span class="pronounce-warn-sub">逐个查 NAVER 词典标准发音再自己生成，220 个词读法和拼写不一样都改对了并标了读作。点此逐个试听、下载语音包›</span></span></button>' +
+    /* 主页不再挂发音公告横幅（2026-12-16 用户反馈主页出现莫名其妙
+       的东西、点进去跳转也莫名其妙；且横幅在 flex 列里会被压扁、
+       文字溢出盖住学习卡）。新发音试听入口只留在设置「新发音试听」
+       一栏，更新公告里照常说明。 */
     '<div class="study-zone">' +
     '<div class="study-left">' +
     '<section class="learn-card daily-card" aria-label="日常学习">' +
@@ -4867,7 +4881,7 @@ function settingsHTML() {
     '<button type="button" class="pill pill-accent" data-action="test-speak" aria-label="测试发音，播放 안녕하세요" style="margin-top:1rem">' +
     icon("volume", 16) + "测试发音</button>" +
     '<p class="small muted" style="margin:.75rem 0 0;line-height:1.6">点「测试发音」应能听到 안녕하세요（你好）。单词、例句和搭配的发音都是我们自己生成的内置音频，不依赖系统语音包，离线和夸克里都能播。若测试也没声音，先确认手机媒体音量已打开、没连着静音的耳机，再点一次。</p></section>';
-  html += '<section style="margin-top:2rem"><h2 class="set-h">iPhone / 主屏幕</h2>' +
+  html += (isNativeApp() ? "" : '<section style="margin-top:2rem"><h2 class="set-h">iPhone / 主屏幕</h2>' +
     '<button type="button" class="glass" data-action="ios-install-open" aria-label="' +
     (isStandaloneApp() ? "已从主屏幕全屏打开" : "查看添加到 iPhone 主屏幕的方法") +
     '" style="margin-top:.75rem;display:flex;width:100%;align-items:center;gap:.875rem;border-radius:1rem;padding:.875rem 1rem;text-align:left">' +
@@ -4885,15 +4899,17 @@ function settingsHTML() {
     "</button>" +
     '<p class="small muted" style="margin:.5rem 0 0;line-height:1.6">' +
     "已经添加到主屏幕的旧图标不会自动变：长按删掉旧图标，再重新「添加到主屏幕」，桌面上就是新图标了。重新添加前，建议先在下面「下载与数据」导出一份进度备份。" +
-    "</p></section>";
+    "</p></section>");
   html += '<section style="margin-top:2rem"><h2 class="set-h">下载与数据</h2>' +
     '<p class="small muted" style="margin:.25rem 0 0;line-height:1.6">' +
-    (STANDALONE
-      ? "这是离线版文件，不用联网就能学。进度、签到、洛币和设置都存在这台设备的浏览器里；换设备时可用下面的备份把进度带过去。"
-      : "把整个软件打包成一个文件，下载到电脑或手机后用浏览器打开就能学，不用联网。打包时会把当前进度一并带进去；之后两边的进度各记各的，换设备可用下面的备份同步。") +
+    (isNativeApp()
+      ? "进度、签到、洛币和设置都存在这台手机里；换设备时可用下面的备份把进度带过去。"
+      : STANDALONE
+        ? "这是离线版文件，不用联网就能学。进度、签到、洛币和设置都存在这台设备的浏览器里；换设备时可用下面的备份把进度带过去。"
+        : "把整个软件打包成一个文件，下载到电脑或手机后用浏览器打开就能学，不用联网。打包时会把当前进度一并带进去；之后两边的进度各记各的，换设备可用下面的备份同步。") +
     "</p>" +
     '<div style="margin-top:.75rem;display:flex;flex-wrap:wrap;gap:.625rem">' +
-    (STANDALONE ? "" :
+    (STANDALONE || isNativeApp() ? "" :
       '<button type="button" class="pill pill-accent" data-action="export">' + icon("download", 16) +
       (UI.exporting ? "打包中…" : "下载离线版文件") + "</button>") +
     '<button type="button" class="pill pill-glass" data-action="export-backup">导出进度备份</button>' +

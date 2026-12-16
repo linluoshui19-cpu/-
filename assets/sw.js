@@ -4,8 +4,8 @@
    Service-Worker-Allowed: / 头）；若把整个站点自托管，把本文件移到
    站点根目录并把注册路径改成 sw.js，即可获得完整离线能力。
    注册失败时页面还会用 Cache API 预缓存同一批文件兜底。 */
-/* v16：v1.29 全部775词去NAVER核对重跑发音，升缓存避免播到旧音频 */
-var CACHE = "hanyu-pwa-v16";
+/* v17：主页撤下发音公告横幅（压扁溢出盖卡）+ 课卡/顶栏防溢出，升缓存拿新版 app.js/app.css */
+var CACHE = "hanyu-pwa-v17";
 var PRECACHE = [
   "../index.html",
   "app.css",

@@ -1,11 +1,11 @@
 {
-  "apkUrl": "https://github.com/linluoshui19-cpu/-/releases/download/v1.29/luoshui-hanyu-v129.apk",
+  "apkUrl": "https://github.com/linluoshui19-cpu/-/releases/download/v1.30/luoshui-hanyu-v130.apk",
   "downloadPageUrl": "https://hanyu.qcxz.cn/update.html",
   "forceUpdate": false,
-  "notes": "单词发音全部去NAVER词典核对、重新跑了一遍：第1–16课全部775个词逐个查NAVER标准发音再自己生成，220个词实际读音和拼写不一样都改对了（약국读作[약꾹]、한국어读作[한구거]、읽다读作[익따]），试听页每行标了读作，还能下载新版语音包。语调向下、k/t/g尾音只收住不发出来。网页版和App同步这一版。",
-  "versionCode": 30,
-  "versionName": "1.29",
-  "webVersion": "1.29",
+  "notes": "主页清理：拿掉了占在主页上的横幅和「下载离线版」按钮，主页只留签到、洛币、日常学习、每课学习和复习；App 设置里不再显示下载离线版、iPhone 添加到主屏幕这些网页版才用的栏，课卡上的字也不会再溢出来。网页版和 App 同步这一版。",
+  "versionCode": 31,
+  "versionName": "1.30",
+  "webVersion": "1.30",
   "apkSize": 89174684,
-  "apkSha256": "56a97ec5972b3bc978214858f71dc083e42b1dfe58b4809fbf3be2114bfff655"
+  "apkSha256": "cdd342716cf3c25e6a8123752aa2da6f81d90cc0e8baa26f19c6871872d56925"
 }

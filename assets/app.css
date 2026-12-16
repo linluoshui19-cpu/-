@@ -336,11 +336,12 @@ button.learn-card:hover{background:rgba(255,255,255,.60);}
   /* 16课：卡内上下滑动看全部课次，首页高度不变、开始学习不被挤走 */
   max-height:calc(4*3.25rem + 3*.5rem);overflow-y:auto;overscroll-behavior:contain;
   scrollbar-width:thin;padding-right:2px;}
-.lesson-chip{display:flex;flex-direction:column;justify-content:center;gap:.32rem;min-height:52px;
+.lesson-chip{display:flex;flex-direction:column;justify-content:center;gap:.32rem;min-height:52px;min-width:0;overflow:hidden;
   border-radius:.9rem;background:rgba(255,255,255,.42);padding:.55rem .7rem;text-align:left;color:#22302a;
   transition:background .15s;}
 .lesson-chip:hover{background:rgba(255,255,255,.66);}
-.lesson-chip-top{display:flex;align-items:baseline;justify-content:space-between;gap:.4rem;min-width:0;}
+/* 大字体下「第X课 已学/总数」放不下就换行，绝不溢出课卡盖住邻卡 */
+.lesson-chip-top{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.1rem .4rem;min-width:0;}
 .lesson-chip-top b{font-size:.9375rem;line-height:1.2;white-space:nowrap;}
 .lesson-chip-top span{font-size:.75rem;color:rgba(34,48,42,.66);font-variant-numeric:tabular-nums;white-space:nowrap;}
 .lesson-chip-title{font-size:.75rem;line-height:1.25;color:rgba(34,48,42,.66);
@@ -384,11 +385,12 @@ button.learn-card:hover{background:rgba(255,255,255,.60);}
   .lesson-card .grammar-entry .s{display:none;}
   .lesson-card .grammar-entry-btn{min-height:30px;padding:.2rem .6rem;font-size:.72rem;}
   .lesson-grid{margin-top:.55rem;gap:.45rem;grid-auto-rows:minmax(46px,auto);max-height:calc(4*46px + 3*.45rem);}
-  .lesson-chip{min-height:46px;padding:.45rem .55rem;gap:.28rem;border-radius:.8rem;}
+  .lesson-chip{min-height:46px;padding:.45rem .45rem;gap:.28rem;border-radius:.8rem;}
   .lesson-chip-title{display:none;}
   .lesson-chip-top{flex-direction:row;align-items:baseline;gap:.3rem;}
-  .lesson-chip-top b{font-size:.82rem;}
-  .lesson-chip-top span{font-size:.68rem;}
+  .lesson-chip-top{gap:.1rem .25rem;}
+  .lesson-chip-top b{font-size:.8rem;}
+  .lesson-chip-top span{font-size:.64rem;}
   .home .home-icons{margin-top:auto;padding:.45rem 1.75rem 0;
     padding-bottom:calc(1.75rem + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));}
   .home .home-icons button{width:44px;height:44px;}
@@ -911,7 +913,7 @@ html[data-bg-tone="dark"] .avatar-buy.using{background:rgba(31,122,92,.28);color
 html[data-bg-tone="light"] .avatar-buy.using{color:#1f7a5c;}
 /* ---- 账号 / 评论区 ---- */
 .account-chip{position:absolute;z-index:4;left:calc(1rem + 56px);top:calc(1rem + env(safe-area-inset-top,0px));
-  display:flex;align-items:center;gap:.375rem;max-width:42vw;min-height:48px;border-radius:999px;
+  display:flex;align-items:center;gap:.375rem;max-width:calc(100% - 6rem);min-height:48px;border-radius:999px;
   background:rgba(255,255,255,.85);color:#22302a;padding:.5rem .875rem;font-size:.875rem;font-weight:600;
   box-shadow:0 2px 8px rgba(0,0,0,.15);backdrop-filter:blur(8px);}
 .account-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -1167,8 +1169,9 @@ button.write-prompt{text-align:left;min-height:36px;padding:0;}
 #cover-splash .cover-main{object-fit:contain;}
 #cover-splash.hide{opacity:0;pointer-events:none;}
 @media (prefers-reduced-motion: reduce){#cover-splash{transition:none;}}
-/* 读音公告横幅 + 新发音试听页（v1.26） */
-.pronounce-warn{position:relative;z-index:2;display:flex;gap:.625rem;align-items:flex-start;text-align:left;
+/* 新发音试听页（v1.26）；读音公告横幅已于 2026-12-16 从主页撤下
+   （会压扁溢出盖住学习卡、点进去跳转令人困惑），入口只在设置里 */
+.pronounce-warn{position:relative;z-index:2;flex:0 0 auto;display:flex;gap:.625rem;align-items:flex-start;text-align:left;
   width:calc(100% - 2rem);max-width:46rem;margin:.85rem auto 0;padding:.8rem 1rem;border-radius:1rem;
   background:rgba(217,83,79,.14);border:1px solid rgba(217,83,79,.45);color:var(--text);
   backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);font-size:.9375rem;line-height:1.5;}
