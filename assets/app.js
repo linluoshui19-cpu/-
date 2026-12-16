@@ -100,14 +100,18 @@ function streakDays(studyDays) {
 }
 
 /* ---------- Korean pronunciation ----------
-   单词、例句、搭配、语法例句全部是我们自己逐条生成的发音
-   （2026-12-16 定版，v1.27）：单词在 ko-new18-*.mp3 按课打包
-   （索引 ko-new-review.js），例句/搭配/语法例句在 ko-ex-<课>-<包>.mp3
-   按课打包（索引 ko-ex-audio.js），同一个声音、同一套处理。
-   老师/教材原音和旧录音已整套移除，不再回退到别人的语音，
-   也不用系统语音包。播放走 Web Audio 解码后按时间点切段，
-   慢速保音高拉伸；file://（安卓 App）fetch 读不了本地 mp3 时
-   退到 <audio> 元素直读同一切段。 */
+   单词、例句、搭配、语法例句全部是我们自己逐条生成的发音。
+   单词 v1.29（2026-12-16）全部 775 词去 NAVER 词典核对标准
+   发音后重新跑了一遍，在 ko-new18-*.mp3 按课打包（索引
+   ko-new-review.js，redo18.naver 逐词标了读作和来源）；
+   例句/搭配/语法例句是 v1.27 逐条生成的那套，在
+   ko-ex-<课>-<包>.mp3 按课打包（索引 ko-ex-audio.js），
+   同一个声音、同一套处理。以后每个读音先去 NAVER 核对再
+   生成（用户 2026-12-16 定）。老师/教材原音和旧录音已整套
+   移除，不再回退到别人的语音，也不用系统语音包。播放走
+   Web Audio 解码后按时间点切段，慢速保音高拉伸；file://
+   （安卓 App）fetch 读不了本地 mp3 时退到 <audio> 元素直读
+   同一切段。 */
 var speakSeq = 0;
 var pendingSpeak = null;   // autoplay blocked by the browser; replay on next tap
 var queuedSpeak = null;    // example sentence waiting for the word clip to end
@@ -189,7 +193,8 @@ var BGM = { audio: null, imported: [], importedLoaded: false,
   playingId: "", elementId: "", wantPlay: false, duck: 1, duckTimer: null,
   fadeTimer: null, resumeOnVisible: false, importing: false, errCount: 0,
   source: null, gain: null, buffer: null, bufferId: "", offset: 0, decodeTried: "",
-  startedAt: 0, playing: false, loading: "", seq: 0, blobUrl: "" };
+  startedAt: 0, playing: false, loading: "", seq: 0, blobUrl: "",
+  selfTest: "", selfTesting: false };
 function bgmPlaylist() {
   return BGM_TRACKS.map(function (t) { return t.id; })
     .concat(BGM.imported.map(function (t) { return "imported:" + t.id; }));
@@ -892,6 +897,92 @@ function bgmDeleteImported(id) {
       notice("删除失败，请再试一次。");
     });
 }
+/* 导入自检（2026-12-16，用户定：发之前自己试导入、成功再发，
+   不允许再出现音乐导不了）：现场生成一小段 wav 当「选好的歌」，
+   和真导入走同一条路——readFileBytes 读字节 → bgmSniffType 按
+   文件头认格式 → IndexedDB 存本机 → bgmLoadImported 读回核对
+   进播放列表 → 试解码确认能播 → 自动删掉不留痕。每一步都过
+   才报通过，卡在哪一步就如实写哪一步。设置「背景音乐」里点
+   「导入自检」随时可跑（手机/App 里也能验本机这条链路）；
+   系统文件选择器那一下自检代替不了，仍要真选一首歌确认。 */
+function bgmSelfTestWavFile() {
+  var rate = 8000, secs = 0.4, n = Math.floor(rate * secs);
+  var buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  function str(off, s) { for (var i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); }
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, n * 2, true);
+  for (var i = 0; i < n; i++) {
+    var fade = Math.min(1, i / 400, (n - i) / 400);
+    v.setInt16(44 + i * 2, Math.round(Math.sin(2 * Math.PI * 523 * i / rate) * 12000 * fade), true);
+  }
+  try {
+    return new File([buf], "导入自检.wav", { type: "audio/wav" });
+  } catch (e) {
+    var blob = new Blob([buf], { type: "audio/wav" });
+    blob.name = "导入自检.wav";
+    return blob;
+  }
+}
+function bgmSelfTestImport() {
+  if (BGM.selfTesting || BGM.importing) return;
+  BGM.selfTesting = true;
+  BGM.selfTest = "自检中：试导入一首歌…";
+  render();
+  var step = "读文件";
+  var id = "selftest-" + Date.now().toString(36);
+  var file = bgmSelfTestWavFile();
+  function cleanup() {
+    return bgmWithTimeout(bgmIdb({ run: function (store) {
+      return store.delete(id);
+    } }), 10000).then(function () { return bgmLoadImported(); })
+      .catch(function () {});
+  }
+  readFileBytes(file).then(function (bytes) {
+    if (!bytes || !bytes.byteLength) throw new Error("读出来是空的");
+    step = "认格式";
+    var type = bgmSniffType(bytes, file.name, file.type);
+    if (type !== "audio/wav") throw new Error("文件头没认出 wav（认成 " + (type || "空") + "）");
+    step = "存本机";
+    var blob = new Blob([bytes], { type: type });
+    return bgmWithTimeout(bgmIdb({ run: function (store) {
+      return store.put({ id: id, name: "导入自检", size: bytes.byteLength,
+        type: type, blob: blob, addedAt: Date.now() });
+    } }), 10000).then(function () { return bytes; });
+  }).then(function (bytes) {
+    step = "读回核对";
+    return bgmWithTimeout(bgmLoadImported(), 10000).then(function () { return bytes; });
+  }).then(function (bytes) {
+    var found = BGM.imported.filter(function (t) { return t.id === id; })[0];
+    if (!found || found.session) throw new Error("存完读不回来、没进播放列表");
+    step = "试解码播放";
+    var ctx = ensureAudioCtx();
+    if (!ctx) return null; /* 无 WebAudio 时元素直读那条路仍在，不判失败 */
+    return bgmDecode(ctx, bytes.slice(0));
+  }).then(function () {
+    step = "自动删除";
+    return cleanup();
+  }).then(function () {
+    if (BGM.imported.some(function (t) { return t.id === id; })) {
+      throw new Error("自检歌没删干净");
+    }
+    BGM.selfTesting = false;
+    BGM.selfTest = "导入自检通过：读文件、认格式、存本机、进播放列表、能解码播放都正常，自检歌已自动删掉。真选一首自己的歌导入即可。";
+    notice("导入自检通过，音乐导入这条路是通的。");
+    render();
+  }).catch(function (err) {
+    cleanup().then(function () {
+      BGM.selfTesting = false;
+      BGM.selfTest = "导入自检没通过：卡在「" + step + "」" +
+        (err && err.message ? "（" + err.message + "）" : "") +
+        "。先别发这一版，修好再发。";
+      notice("导入自检没通过，卡在「" + step + "」。");
+      render();
+    });
+  });
+}
 function dataUriToArrayBuffer(uri) {
   var bin = atob(uri.slice(uri.indexOf(",") + 1));
   var bytes = new Uint8Array(bin.length);
@@ -1023,10 +1114,10 @@ function prefetchWordAudio(word, withCollocations) {
     if (withCollocations) ex.collocations.forEach(function (c) { prefetchText(c.ko); });
   }
 }
-/* 全部发音走自己生成的那套（2026-12-16 用户定版）：单词第1–8课
-   用 zip 语音包音频、第9–16课用自己生成的音频，k/t/g 强收音
-   104 词已按规则改好（尾音只收住不发出来）；例句、搭配、语法
-   例句同日全部逐条重新生成（ko-ex-<课>-<包>.mp3），和单词同一个声音。
+/* 全部发音走自己生成的那套：单词 v1.29 全部 775 词去 NAVER
+   词典核对标准发音后重新生成（k/t/g 强收音尾音只收住不发
+   出来、语调向下）；例句、搭配、语法例句是 v1.27 逐条生成
+   的那套（ko-ex-<课>-<包>.mp3），和单词同一个声音。
    老师/教材原音、旧录音整套移除：查不到自生成片段就提示，
    绝不回退别人的语音或系统语音包。 */
 var packClipMap = null;
@@ -2485,7 +2576,7 @@ var DEFAULT_SETTINGS = { dailyNew: 20, dailyOrder: "normal", autoPlay: true, spe
   /* 背景音乐：开关 / 当前曲目（内置 id 或 imported:<本地id>）/ 响度 0-1 /
      播放模式 loop 单曲循环、natural 自然切换（播完自动下一首） */
   bgmOn: true, bgmTrack: "gymnopedie", bgmVolume: 0.22, bgmMode: "natural", bgmVolTuned: false };
-function emptyState() { return { progress: {}, studyDays: {}, phraseFavs: [], coins: freshCoins(0), avatars: freshAvatars(), dictation: {}, settings: Object.assign({}, DEFAULT_SETTINGS, { bgmVolTuned: true }) }; }
+function emptyState() { return { progress: {}, studyDays: {}, phraseFavs: [], coins: freshCoins(0), avatars: freshAvatars(), dictation: {}, writeStats: {}, settings: Object.assign({}, DEFAULT_SETTINGS, { bgmVolTuned: true }) }; }
 /* 听写统计：每课 {done 答题数, correct 答对数, rounds 完成轮数, bestPct 最好一轮正确率} */
 function sanitizeDictation(raw) {
   var out = {};
@@ -2497,6 +2588,23 @@ function sanitizeDictation(raw) {
       done: Math.max(0, v.done | 0), correct: Math.max(0, v.correct | 0),
       rounds: Math.max(0, v.rounds | 0),
       bestPct: Math.min(100, Math.max(0, v.bestPct | 0))
+    };
+  });
+  return out;
+}
+/* 默写统计：每课每方向 {done 答题数, correct 答对数, rounds 默写次数,
+   bestPct 最好正确率, lastPct 上次正确率}，键为 "课-方向" */
+function sanitizeWriteStats(raw) {
+  var out = {};
+  if (!raw || typeof raw !== "object") return out;
+  Object.keys(raw).forEach(function (k) {
+    var v = raw[k];
+    if (!v || typeof v !== "object" || !/^(1[0-6]|[1-9])-(zhko|kozh)$/.test(k)) return;
+    out[k] = {
+      done: Math.max(0, v.done | 0), correct: Math.max(0, v.correct | 0),
+      rounds: Math.max(0, v.rounds | 0),
+      bestPct: Math.min(100, Math.max(0, v.bestPct | 0)),
+      lastPct: Math.min(100, Math.max(0, v.lastPct | 0))
     };
   });
   return out;
@@ -2530,6 +2638,7 @@ function sanitizeState(raw) {
   s.coins = sanitizeCoins(raw.coins, s.progress);
   s.avatars = sanitizeAvatars(raw.avatars);
   s.dictation = sanitizeDictation(raw.dictation);
+  s.writeStats = sanitizeWriteStats(raw.writeStats);
   if (Array.isArray(raw.phraseFavs)) {
     s.phraseFavs = raw.phraseFavs.filter(function (k) { return typeof k === "string"; });
     s.phraseFavs = s.phraseFavs.map(function (k) {
@@ -2732,6 +2841,9 @@ var UI = {
   bookLesson: null,
   grammarLesson: 1,       // 重点句型页当前看的课
   dict: null,             // 听写进行中 {lesson, items, idx, correct, wrong, phase, spellInput, ...}
+  write: null,            // 默写进行中 {lesson, dir, order, items, answers, graded, results, ...}
+  writeDir: "zhko",       // 默写选课页当前方向 zhko 中文→韩文 | kozh 韩文→中文
+  writeOrder: "pdf",      // 默写顺序 pdf 按单词表 | shuffle 打乱
   admin: null,            // 站长后台 {state, error, users, tab, confirmUser, confirmComment, busy}
   search: "",
   notice: "",
@@ -2805,39 +2917,57 @@ function settings() { return DB.settings; }
    单文件都小于 20MiB；APK 内 assets 同步同一套文件离线可用）。
    这样还停在旧页面（内嵌旧版本号）的用户会看到提示条，点刷新
    拿到内嵌新版本号的页面后提示条自动消失；若忘了改这里，
-   刷新后还会再弹提示条。本版内嵌 1.27，
-   发版时 version.json 与 APK 版本号同步改成 1.27（versionCode 28，
-   上一版 APK 是 1.25 / versionCode 27）。
+   刷新后还会再弹提示条。本版内嵌 1.29，
+   发版时 version.json 与 APK 版本号同步改成 1.29（versionCode 30，
+   上一版是 1.28 / versionCode 29）。
    ★ 发版时同步改 UPDATE_NOTICE_ITEMS ★：把本次更新说明写进下面
    的常量（和 WEB_VERSION 一起改），并在 UPDATE_HISTORY 最前面
    加一条新版记录；用户更新后第一次打开主页，会先弹出只讲
    当前版的「更新公告 vX」，点「知道了」后记住已看版本，
    同一版本不再弹；设置「更新公告」一栏点开可看历代更新。 */
-var WEB_VERSION = "1.27";
+var WEB_VERSION = "1.29";
 /* 本次公告说明：随 WEB_VERSION 一起改。
    搬站奖励还没领的照常领：登录自动到账，弹窗下方奖励卡
    （见 moveRewardCardHTML）显示到账状态。
-   v1.27（发音定版，网页和 App 同步这一版）：全部 775 词发音
-   自己生成（第1–8课用 zip 语音包那套、第9–16课用自己生成的），
-   排查 k/t/g 强收音 104 词全部按规则改好（尾音收住不发出来、
-   语调向下）；例句、搭配、语法例句同日全部逐条重新生成
-   （ko-ex-*.mp3，去重 2225 条 + 与单词重合 8 条走单词音频），
-   和单词同一个声音。老师/教材原音与旧录音整套移除，播放不再
-   回退别人的语音。语音包含单词+例句。方式记在
-   ko-new-review.js 的 redo18.ktFix 与 ko-ex-audio.js 头部。 */
+   v1.29（NAVER 核对版）：用户定以后每个读音全部去 NAVER
+   词典核对，本轮 775 词全部重新跑一遍。644 词在 NAVER 有
+   词条逐个核对（609 词词典直接标读音、按标注读音生成；
+   35 词词条未标音标、按拼写加标准音变定读），其余短语、
+   专名、成对词逐个成分核对 + 标准音变规则定读；220 词
+   实际读音与拼写不同（약국[약꾹]、한국어[한구거]、
+   읽다[익따]、같이[가치] 等），试听页每行标了读作。
+   仍是自己生成的声音（不用 NAVER 录音），语调向下、
+   k/t/g 尾音只收住不发出来。例句/搭配本轮未动。
+   方式记在 ko-new-review.js 的 redo18.naver。
+   v1.28：新增默写模式（整课默写纸，中文→韩文 / 韩文→中文，
+   只用 PDF 单词表 775 词、按 PDF 顺序 WRITE_ORDER 或打乱，
+   交卷判分 + 错题回顾 + 每课每方向成绩 DB.writeStats，写一半
+   刷新靠会话快照恢复）；听写同样只用 PDF 单词。 */
 var UPDATE_NOTICE_ITEMS = [
-  "单词发音全部换新：第1–16课全部 775 个单词都换成我们自己逐词生成的发音，不再用老师/教材原音，也不是之前解析卡顿的那套，学习里点单词听到的就是这一套。",
-  "排查了全部单词的收音：带 k/t/g 强收音的 104 个词（比如 무엇 什么、국적 国籍、미국 美国、꽃 花、가족 家人）全部按规则重新生成，语调向下，尾音只收住口型、不发出来，后面不会再拖一个弱弱的「克/特」；其余词保留自己生成的原音频。",
-  "例句也全部换新：775 条例句、1550 条搭配和语法区 91 条例句都逐条重新生成，和单词是同一个声音，不再用老师/教材原音，也不再用旧录音；学习、听写、语法区里点例句听到的都是这一套。",
-  "试听页可以逐个听全部 775 个词、标记有问题的词，还能下载第1–16课单词语音包：整课连读、每个词单独的音频和单词清单都在一个压缩包里，方便离线听和跟读；例句在学习里点开就能听。之前读音给大家添麻烦了，对不起。",
-  "修复导入本地音乐还是导入不了的问题：安卓选回来的文件读不出来时会自动换一种方式再读，选完文件页面没反应、卡在导入中也都修了；导入后出现在播放列表里、能播、重开还在。",
-  "官方曲库新增 10 个白噪音环境音：雨声、海浪、林间清风、山间溪流、粉红噪音、棕噪音、夜雨窗边、湖边微波、冬日炉火、清晨微风，都是平缓和谐的，学习时轻轻放着很静心，在设置「背景音乐」里选。"
+  "单词发音全部去 NAVER 词典核对、重新跑了一遍：第1–16课全部 775 个词逐个查了 NAVER 词典的标准发音，再按核对到的读音用我们自己的声音重新生成。644 个词在 NAVER 里有词条（609 个词典直接标了读音），短语、专名这些没有整条词条的，就逐个词核对再按韩语标准音变定读音。",
+  "有 220 个词的实际读音和拼写不一样，这次都按标准读音改了：比如 약국（药店）读作 [약꾹]、한국어（韩国语）读作 [한구거]、읽다（读）读作 [익따]、같이（一起）读作 [가치]、대학로（大学路）读作 [대항노]。这 220 个词在试听页都标了「读作」，可以对着听。",
+  "语调和收音照旧：全部向下读，带 k/t/g 强收音的词尾音只收住口型、不发出来。以后每个新读音都会先去 NAVER 核对再生成。试听页可以逐个听全部 775 个词、标记有问题的词，还能下载新版第1–16课语音包（整课连读、逐词音频、带标准发音的单词清单）。例句和搭配的发音这一版没动，还是同一个声音。",
+  "背景音乐导入加了「导入自检」：在设置「背景音乐」里点一下，就会真试导入一首歌、存进本机、进播放列表、试播，验完自动删掉，通过了会明确告诉你。这一版发之前已经自己试导入过、确认成功才发的；以后要是导入出问题，先点自检看卡在哪一步。"
 ];
 /* 历代更新（新到旧）：设置「更新公告」点开看这个列表；
    发版时在最前面加一条，当前版那条直接用上面的
    UPDATE_NOTICE_ITEMS，保证主页弹窗和列表里写的一致。 */
 var UPDATE_HISTORY = [
-  { version: "1.27", items: UPDATE_NOTICE_ITEMS },
+  { version: "1.29", items: UPDATE_NOTICE_ITEMS },
+  { version: "1.28", items: [
+  "新增默写模式：主页「每课学习」里点「默写」，整课一张默写纸。两种方向都能默——看中文默韩文、看韩文默中文意思；只用单词表里的词，默认按单词表的顺序，也可以打乱。写完交卷判分，错的标出正确答案，还能只看错题、再默一遍或换个方向。",
+  "默写判题不较真标点：中文意思写任一义项都算对（比如「教；教授」写「教」就行），括号里的字可写可不写；韩文拼写和听写用同一套判题标准。每一课每个方向的成绩都会记下来，选课时能看到上次和最好的正确率。",
+  "听写和默写都只用单词表里的单词，不混例句和搭配。"
+  ] },
+  { version: "1.27", items: [
+  "单词发音全部换新：第1–16课全部 775 个单词都换成我们自己逐词生成的发音，不再用老师/教材原音，也不是之前解析卡顿的那套，学习里点单词听到的就是这一套。",
+  "排查了全部单词的收音：带 k/t/g 强收音的 104 个词（比如 무엇 什么、국적 国籍、미국 美国、꽃 花、가족 家人）全部按规则重新生成，语调向下，尾音只收住口型、不发出来，后面不会再拖一个弱弱的「克/特」；其余词保留自己生成的原音频。",
+  "例句也全部换新：775 条例句、1550 条搭配和语法区 91 条例句都逐条重新生成，和单词是同一个声音，不再用老师/教材原音，也不再用旧录音；学习、语法区里点例句听到的都是这一套。",
+  "试听页可以逐个听全部 775 个词、标记有问题的词，还能下载第1–16课单词语音包：整课连读、每个词单独的音频和单词清单都在一个压缩包里，方便离线听和跟读；例句在学习里点开就能听。之前读音给大家添麻烦了，对不起。",
+  "修复导入本地音乐还是导入不了的问题：安卓选回来的文件读不出来时会自动换一种方式再读，选完文件页面没反应、卡在导入中也都修了；导入后出现在播放列表里、能播、重开还在。",
+  "官方曲库新增 10 个白噪音环境音：雨声、海浪、林间清风、山间溪流、粉红噪音、棕噪音、夜雨窗边、湖边微波、冬日炉火、清晨微风，都是平缓和谐的，学习时轻轻放着很静心，在设置「背景音乐」里选。",
+  "听写改成只听每课的单词：选一课，听写的就是这一课的单词，不再混搭配短语。"
+  ] },
   { version: "1.26", items: [
   "重要公告：现在软件里的韩语读音有问题——解析出错、发音卡顿、读得不对。暂时不要相信里面的读音，不要跟着它学发音，先以老师上课和教材为准。",
   "全部单词的发音正在重新生成一遍，不再用之前那套。新的发音先逐个试听确认，通过之后才会正式换上去；换好之前，学习功能照常能用，只是读音先别当真。",
@@ -3327,8 +3457,8 @@ var studyLastTick = null, studyLastInteract = 0;
 function studyForeground() { studyLastInteract = Date.now(); }
 function tickStudyClock() {
   var now = Date.now();
-  /* 学习 / 复习 / 听写都算学习时长；个人主页、设置等页面停留不计 */
-  if (!UI.session && !UI.dict) { studyLastTick = null; return; }
+  /* 学习 / 复习 / 听写 / 默写都算学习时长；个人主页、设置等页面停留不计 */
+  if (!UI.session && !UI.dict && !UI.write) { studyLastTick = null; return; }
   if (studyLastTick === null) {
     studyLastTick = now;
     if (now - studyLastInteract > 120000) studyLastInteract = now;
@@ -3507,10 +3637,10 @@ function homeHTML() {
     '<span class="dim">' + (avatarFreeAvailable() ? "免费选形象 ›" : "形象 · 明细 ›") + "</span></button>" +
     "</div>" +
     '<button type="button" class="pronounce-warn" data-action="nav" data-view="audioreview" ' +
-    'aria-label="单词和例句发音已全部换新，点此逐个试听并下载第1到16课语音包">' +
+    'aria-label="775个单词发音已全部去NAVER词典核对并重新生成，点此逐个试听并下载第1到16课语音包">' +
     icon("volume", 18) +
-    '<span><b>单词和例句发音已全部换新</b>' +
-    '<span class="pronounce-warn-sub">775 个词、全部例句和搭配自己生成，同一个声音，k/t/g 收音已按规则收住。点此逐个试听、下载语音包›</span></span></button>' +
+    '<span><b>775 个单词发音已全部去 NAVER 核对重跑</b>' +
+    '<span class="pronounce-warn-sub">逐个查 NAVER 词典标准发音再自己生成，220 个词读法和拼写不一样都改对了并标了读作。点此逐个试听、下载语音包›</span></span></button>' +
     '<div class="study-zone">' +
     '<div class="study-left">' +
     '<section class="learn-card daily-card" aria-label="日常学习">' +
@@ -3545,8 +3675,10 @@ function homeHTML() {
     '<div class="study-card-head"><span class="t">每课学习</span>' +
     '<span class="study-en">选课</span></div>' +
     '<div class="grammar-entry"><span class="s">上下滑动看全部16课</span>' +
-    '<button type="button" class="grammar-entry-btn" aria-label="听写：选一课，听音频写韩语单词和短语" data-action="nav" data-view="dictation">' +
+    '<button type="button" class="grammar-entry-btn" aria-label="听写：选一课，听音频写这一课的韩语单词" data-action="nav" data-view="dictation">' +
     icon("pen", 13) + "听写" + icon("chevR", 13) + "</button>" +
+    '<button type="button" class="grammar-entry-btn" aria-label="默写：整课一张默写纸，中文默韩文或韩文默中文" data-action="nav" data-view="write">' +
+    icon("pen", 13) + "默写" + icon("chevR", 13) + "</button>" +
     '<button type="button" class="grammar-entry-btn" aria-label="看每一课的重点句型" data-action="nav" data-view="grammar">重点句型' +
     icon("chevR", 13) + "</button></div>" +
     '<div class="lesson-grid">' + lessonCards + "</div>" +
@@ -3598,7 +3730,25 @@ function pageHTML(title, body) {
    不送气，ㄴ舌尖抵上齿龈鼻腔，ㄷ舌尖抵上齿龈阻塞松开不送气，
    ㄹ舌尖轻弹，ㅁ双唇紧闭鼻腔，ㅂ双唇紧闭阻塞松开不送气，
    ㅇ不发音。
-   完整记录在 ko-new-review.js 的 redo18.ktFix.method。 */
+   完整记录在 ko-new-review.js 的 redo18.ktFix.method。
+   药店单独改版（2026-12-16，用户反馈 약국 发音有问题）：旧版
+   第4课包里只剩前半截、后半个 국 被切掉；已整词重新生成
+   （assets/ko-trial-yakguk.mp3，试听页最上面单独一条），
+   同步替换进第4课连读包原时间点与语音包，记录在
+   redo18.ktFix.yakgukFix。
+   药局 NAVER 校准版（2026-12-16，用户定以后每个读音去 NAVER
+   词典校准，他指出这条是向下发音）：NAVER 标准音标 [약꾹]，
+   第二音节首音紧音化成 ㄲ、不送气；按音标拼写 약꾹 整词
+   重新生成、语调向下、尾音只收住，同步进第4课连读包与
+   语音包，试听卡片在最上面。
+   v1.29 全重跑（2026-12-16，用户定以后全部去 NAVER 核对、
+   现在重新全跑一遍 775 词）：644 词 NAVER 有词条逐个核对
+   （609 词按词典标注读音生成，35 词词条未标音标按拼写加
+   标准音变），短语/专名/成对词逐个成分核对 + 音变规则；
+   220 词读音与拼写不同，行内标「读作 [..]」
+   （redo18.naver.prons）。仍是自己生成的声音，不用 NAVER
+   录音；语调向下、k/t/g 尾音只收住、中间闭口不断气。
+   例句/搭配音频本轮未动。 */
 var AUDIO_REVIEW_BAD_KEY = "luoshui-audio-review-bad";
 var audioReviewSource = null, audioReviewTimer = null, audioReviewToken = 0;
 function audioReviewBad() {
@@ -3692,17 +3842,22 @@ function audioReviewHTML() {
       '" data-action="audio-review-lesson" data-lesson="' + l.lesson + '">第' + l.lesson + "课</button>";
   }).join("");
   var ktIds = (redo && redo.ktFix && redo.ktFix.ids) || [];
+  var naverProns = (redo && redo.naver && redo.naver.prons) || {};
   var rows = words.map(function (w, i) {
     var clip = audioReviewClip(lesson, w.id);
     var ktBadge = ktIds.indexOf(w.id) >= 0
       ? '<span class="ar-kt">尾音已改</span>' : "";
+    var pron = naverProns[w.id] || "";
+    var pronBadge = pron && pron.replace(/, /g, "/") !== w.ko.replace(/\?$/, "")
+      ? '<span class="ar-kt">读作 <span lang="ko">[' +
+        esc(pron.replace(/, /g, "] [")) + "]</span></span>" : "";
     var isBad = bad.indexOf(w.id) >= 0;
     var playing = UI.audioReviewPlaying === w.id;
     return '<div class="ar-row' + (playing ? " playing" : "") + (isBad ? " bad" : "") +
       '" id="ar-' + esc(w.id) + '">' +
       '<span class="ar-idx">' + (i + 1) + "</span>" +
       '<span class="ar-word"><b lang="ko">' + esc(w.ko) + "</b>" +
-      '<span class="small muted">' + esc(w.meaning) + (w.pos ? " · " + esc(w.pos) : "") + ktBadge + "</span></span>" +
+      '<span class="small muted">' + esc(w.meaning) + (w.pos ? " · " + esc(w.pos) : "") + pronBadge + ktBadge + "</span></span>" +
       (clip
         ? '<button type="button" class="ar-play" aria-label="试听 ' + esc(w.ko) +
           '" data-action="audio-review-play" data-id="' + esc(w.id) + '">' +
@@ -3716,13 +3871,24 @@ function audioReviewHTML() {
   return '<section class="ar-head">' +
     '<h2 class="set-h">新发音试听</h2>' +
     '<p class="small muted" style="margin:.375rem 0 0;line-height:1.7">' +
-    "<b>第1–16课全部 775 个词、全部例句和搭配</b>都是我们自己逐条生成的发音（不用老师原音、不用旧录音），学习里点单词、点例句听到的就是这一套；单词逐个听，读得不对的点「有问题」标记，听完把问题清单发回来。" +
-    "<br>排查了全部单词的收音：带 <b>k/t/g 强收音</b>的 104 个词（무엇、국적、미국、꽃、가족 等，标「尾音已改」）已全部按国籍流畅版重新生成：整词一次读完、中间不断气不卡顿，语调向下，尾音只收住口型、<b>不发出来</b>；其余词保留自己生成的原音频。" +
+    "<b>第1–16课全部 775 个词</b>这一版全部去 <b>NAVER 词典</b>核对了标准发音再重新生成：644 个词在 NAVER 里有词条、逐个核对（609 个词典直接标了读音），短语、专名逐个成分核对后按标准音变定读。有 <b>220 个词实际读音和拼写不一样</b>，行里标了「读作」（比如 약국 读作 [약꾹]、한국어 读作 [한구거]、읽다 读作 [익따]）。声音还是我们自己生成的，不用 NAVER 录音、不用老师原音；学习里点单词听到的就是这一套，例句和搭配没动。逐个听，读得不对的点「有问题」标记，听完把问题清单发回来。" +
+    "<br>语调和收音照旧：全部向下读，带 <b>k/t/g 强收音</b>的 104 个词（무엇、국적、미국、꽃、가족 等，标「尾音已改」）尾音只收住口型、<b>不发出来</b>，整词一次读完、中间不断气不卡顿。" +
     "</p>" +
+    (redo && redo.ktFix && redo.ktFix.yakgukFix
+      ? '<div class="ar-trial"><div class="ar-trial-main">' +
+        '<b>药店 NAVER 校准版 · <span lang="ko">약국</span>（药店）· 读作 <span lang="ko">[약꾹]</span></b>' +
+        '<span class="small muted">按 NAVER 词典标准发音校准：약국 实际读作 [약꾹]，第二个音节开头是紧音 ㄲ（不送气），不是松的 ㄱ。这一版全部 775 个词都这样去 NAVER 核对重跑了，약국 按 [약꾹] 整词重新生成：中间闭口不断气，语调向下，最后的 k 尾音只收住口型、不发出来。学习里点 약국 听到的就是这一版，先点右边听听对不对。</span></div>' +
+        '<div class="ar-trial-btns">' +
+        '<button type="button" class="ar-play" data-action="audio-review-play" data-id="l4-약국" ' +
+        'aria-label="试听药店 약국，NAVER 校准读作 약꾹，紧音，语调向下，k 尾音已收住">' + icon("play", 18) + "试听药店</button>" +
+        '<a class="pill pill-glass ar-download" href="' + esc(redo.ktFix.yakgukFix.trial) +
+        '" download="약국-药店-试听.mp3" aria-label="下载药店 약국 这一条音频">' +
+        icon("download", 16) + "下载这条</a></div></div>"
+      : "") +
     (redo && redo.ktFix && redo.ktFix.trial
       ? '<div class="ar-trial"><div class="ar-trial-main">' +
-        '<b>国籍流畅版 · <span lang="ko">국적</span>（国籍）</b>' +
-        '<span class="small muted">流畅版重新生成：整词一次读完、中间不断气，语调向下，ㄱ 舌根抵软腭收住、不送气，k 尾音不发出来。上一版卡顿是因为两音节中间空白太长、尾巴被截断，这版都去掉了。这一条你已经确认对了，其余带「尾音已改」的词已按这个方式全部改完，在下面逐个试听。</span></div>' +
+        '<b>国籍 · <span lang="ko">국적</span>（国籍）· 读作 <span lang="ko">[국쩍]</span></b>' +
+        '<span class="small muted">NAVER 词典标的读音是 [국쩍]，第二个音节开头紧音化。这版按 [국쩍] 整词重新生成：中间不断气，语调向下，ㄱ 舌根抵软腭收住、不送气，k 尾音不发出来。全部 775 个词都按这个方式核对重跑了，在下面逐个试听。</span></div>' +
         '<div class="ar-trial-btns">' +
         '<button type="button" class="ar-play" data-action="audio-review-play" data-id="l1-국적" ' +
         'aria-label="试听国籍 국적，向下语调，k 尾音已收住">' + icon("play", 18) + "试听国籍</button>" +
@@ -3743,7 +3909,7 @@ function audioReviewHTML() {
     '<button type="button" class="pill pill-glass" data-action="audio-review-copy" aria-label="复制已标记有问题的单词清单">' +
     "复制问题清单（" + bad.length + "）</button></div>" +
     '<p class="small muted" style="margin:.625rem 0 0;line-height:1.6">' +
-    "语音包里有：第1–16课单词整课连读（16 个 mp3）、每个词单独的音频（775 个）、单词清单表格，解压就能离线听；例句和搭配的新发音在学习、听写和语法区里点开听。</p>" +
+    "语音包里有：第1–16课单词整课连读（16 个 mp3）、每个词单独的音频（775 个）、单词清单表格（带每个词的标准发音），解压就能离线听；例句和搭配的发音在学习和语法区里点开听。</p>" +
     '<div class="ar-tabs" role="group" aria-label="选择课">' + tabs + "</div></section>" +
     '<div class="ar-list">' + rows + "</div>";
 }
@@ -3776,22 +3942,18 @@ function lessonWordsOf(lesson) {
   }
   return wordsByLesson[lesson] || [];
 }
-/* ---------- 听写：选一课，听音频写韩语单词和短语（暂不做句子） ----------
-   每轮 20 题，单词与搭配短语混合打乱；可重听、慢速，判对错并显示
-   正确答案；每课统计答题数/答对数/完成轮数/最好正确率，存在本机。 */
+/* ---------- 听写：选一课，只听写这一课的单词 ----------
+   每轮从本课单词里打乱抽 20 题，不混搭配短语和例句；可重听、
+   慢速，判对错并显示正确答案；每课统计答题数/答对数/完成轮数/
+   最好正确率，存在本机。 */
 var DICT_ROUND = 20;
 function dictItemsFor(lesson) {
   var items = [], seen = {};
-  function push(ko, zh, kind) {
-    /* 同一课里单词和搭配撞词（如银行/은행）只出一道，不在一轮里重复考 */
-    if (!ko || seen[ko]) return;
-    seen[ko] = 1;
-    items.push({ ko: ko, zh: zh, kind: kind });
-  }
   WORDS.filter(function (w) { return w.lesson === lesson; }).forEach(function (w) {
-    push(w.ko, w.meaning, "单词");
-    var ex = exampleOf(w);
-    if (ex) ex.collocations.forEach(function (c) { push(c.ko, c.zh, "短语"); });
+    /* 本课里同一个词只出一道，不在一轮里重复考 */
+    if (!w.ko || seen[w.ko]) return;
+    seen[w.ko] = 1;
+    items.push({ ko: w.ko, zh: w.meaning });
   });
   return items;
 }
@@ -3829,7 +3991,7 @@ function submitDictation(gaveUp) {
   d.gaveUp = !!gaveUp;
   d.phase = "reveal";
   if (ok) d.correct++;
-  else d.wrong.push({ ko: item.ko, zh: item.zh, kind: item.kind, mine: d.spellInput.trim() });
+  else d.wrong.push({ ko: item.ko, zh: item.zh, mine: d.spellInput.trim() });
   var st = dictStats(d.lesson);
   st.done++;
   if (ok) st.correct++;
@@ -3874,7 +4036,7 @@ function dictationHTML() {
         '<span style="font-size:1.125rem;font-weight:700">第' + l.lesson + "课</span>" +
         '<span class="muted">' + esc(l.koTitle) + " · " + esc(l.zhTitle) + "</span></span>" +
         '<span class="small muted" style="display:block;margin-top:.375rem;line-height:1.6">' +
-        "单词+短语共 " + count + " 个 · 每轮 " + DICT_ROUND + " 题" +
+        "本课单词 " + count + " 个 · 每轮 " + DICT_ROUND + " 题" +
         (st && st.done
           ? " · 已听写 " + st.done + " 题，答对 " + st.correct + "（" +
             Math.round(st.correct / st.done * 100) + "%）" +
@@ -3883,7 +4045,7 @@ function dictationHTML() {
         "</span></button>";
     }).join("");
     return '<p class="small muted" style="margin:.25rem 0 0;line-height:1.7">' +
-      "选一课开始：听音频，把韩语单词和短语写下来（暂不做句子）。可以重听、慢速播放，交卷立刻判对错。" +
+      "选一课开始：听音频，把这一课的单词写下来。可以重听、慢速播放，交卷立刻判对错。" +
       (totalDone
         ? "你一共听写了 " + totalDone + " 题，答对 " + totalCorrect +
           " 题（" + Math.round(totalCorrect / totalDone * 100) + "%）。"
@@ -3910,7 +4072,7 @@ function dictationHTML() {
               '<button type="button" class="grow" style="text-align:left;min-width:0" aria-label="播放 ' +
               esc(w.ko) + ' 发音" data-action="speak" data-text="' + esc(w.ko) + '">' +
               '<span style="font-weight:700">' + esc(w.ko) + "</span>" +
-              '<span class="muted" style="margin-left:.5rem">' + esc(w.zh) + " · " + esc(w.kind) + "</span>" +
+              '<span class="muted" style="margin-left:.5rem">' + esc(w.zh) + "</span>" +
               '<span class="small" style="display:block;margin-top:.25rem;color:var(--danger)">' +
               (w.mine ? "你写的：" + esc(w.mine) : "没写出来") + "</span></button>" +
               icon("volume", 18) + "</div>";
@@ -3920,7 +4082,7 @@ function dictationHTML() {
   var item = dictCurrent();
   var answered = d.idx + (d.phase === "reveal" ? 1 : 0);
   var html = '<div style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin-top:.5rem">' +
-    '<span class="round-chip">第' + d.lesson + "课听写 · " + esc(item.kind) + "</span>" +
+    '<span class="round-chip">第' + d.lesson + "课听写 · 单词</span>" +
     '<span class="small muted" style="font-weight:600">' + (d.idx + 1) + " / " + d.items.length +
     " · 已答对 " + d.correct + (answered ? "（" + Math.round(d.correct / answered * 100) + "%）" : "") +
     "</span>" +
@@ -3964,6 +4126,389 @@ function dictationHTML() {
       (d.idx + 1 >= d.items.length ? "看本轮成绩" : "下一题") + "</button></div></div>";
   }
   html += "</section>";
+  return html;
+}
+
+/* ---------- 默写：整课一张默写纸，只用 PDF 单词表 ----------
+   像老师发的默写纸一样：一课全部单词一页列完，两种方向——
+   中文→韩文（看中文写韩文）、韩文→中文（看韩文写意思）。
+   词只从 PDF 单词表（WORDS，第1–16课共 775 词）里出，不混
+   例句、搭配；默认按 PDF 里的顺序（WRITE_ORDER 是从 PDF 逐课
+   提取对齐的顺序：第六课 PDF 占两页已合并，第十课 저녁 在
+   PDF 里重复出现只留一个，第十四课 PDF 的「하다=戴」按词库
+   修正为 귀걸이를 하다），也可以打乱顺序默。交卷判分、标对错、
+   错题给正确答案，每课每方向记成绩（DB.writeStats）。 */
+var WRITE_ORDER = {
+  1: ["l1-중국", "l1-일본", "l1-미국", "l1-한국", "l1-프랑스", "l1-독일", "l1-호주", "l1-영국", "l1-선생님", "l1-학생", "l1-의사", 
+    "l1-회사원", "l1-요리사", "l1-기자", "l1-가수", "l1-군인", "l1-안녕하세요", "l1-만나서 반가워요", "l1-안녕히 계세요", "l1-안녕히 가세요", 
+    "l1-저", "l1-씨", "l1-네", "l1-주부", "l1-어느", "l1-나라", "l1-캐나다", "l1-만나서 반갑습니다", "l1-인도", "l1-아니요", "l1-여러분", 
+    "l1-직업", "l1-무엇", "l1-러시아", "l1-파키스탄", "l1-명함", "l1-이름", "l1-전화번호", "l1-영어", "l1-국적", "l1-안녕하십니까"],
+  2: ["l2-책상", "l2-의자", "l2-공책", "l2-볼펜", "l2-연필", "l2-가방", "l2-지우개", "l2-시계", "l2-모자", "l2-우산", "l2-신문", 
+    "l2-카메라", "l2-사전", "l2-안경", "l2-휴대폰", "l2-남자 친구", "l2-동전", "l2-차", "l2-한국어", "l2-친구", "l2-여자 친구", "l2-뭐", 
+    "l2-창문", "l2-지도", "l2-전자사전", "l2-한국어로", "l2-자", "l2-필통", "l2-잡지", "l2-지갑", "l2-여기 있어요", "l2-커피", "l2-좀", 
+    "l2-콜라", "l2-주스", "l2-교통카드", "l2-휴지", "l2-물", "l2-어서 오세요", "l2-사과", "l2-오렌지", "l2-영화", "l2-컴퓨터", "l2-우유", 
+    "l2-바나나", "l2-딸기", "l2-텔레비전", "l2-서울대학교", "l2-제", "l2-침대", "l2-룸메이트", "l2-냉장고", "l2-에어컨", "l2-우리"],
+  3: ["l3-자다", "l3-공부하다", "l3-일하다", "l3-운동하다", "l3-숙제를 하다", "l3-옷을 사다", "l3-영화를 보다", "l3-친구를 만나다", 
+    "l3-태권도를 배우다", "l3-밥을 먹다", "l3-커피를 마시다", "l3-책을 읽다", "l3-도서관", "l3-집", "l3-백화점", "l3-시장", "l3-공원", 
+    "l3-커피숍", "l3-극장", "l3-학교", "l3-식당", "l3-회사", "l3-지금", "l3-하다", "l3-쉬다", "l3-한국어", "l3-마시다", "l3-먹다", 
+    "l3-보다", "l3-피자", "l3-사다", "l3-읽다", "l3-배우다", "l3-일본어", "l3-아르바이트", "l3-요리", "l3-만나다", "l3-오늘", "l3-그리고", 
+    "l3-어디", "l3-고기", "l3-프랑스어", "l3-드라마", "l3-그럼", "l3-스포츠 센터", "l3-차", "l3-가르치다", "l3-언어교육원", "l3-불고기"],
+  4: ["l4-공항", "l4-우체국", "l4-대사관", "l4-은행", "l4-가게", "l4-약국", "l4-병원", "l4-미용실", "l4-앞", "l4-뒤", "l4-옆", 
+    "l4-안", "l4-아래", "l4-밑", "l4-위", "l4-인사동", "l4-N서울 타워", "l4-명동", "l4-남산", "l4-대학로", "l4-청계천", "l4-찻집", 
+    "l4-서울", "l4-시내", "l4-구경하다", "l4-쇼핑하다", "l4-연극", "l4-알다", "l4-어머니", "l4-아버지", "l4-잘 지내다", "l4-기숙사", 
+    "l4-사진", "l4-매일", "l4-그", "l4-반", "l4-사랑하다", "l4-서점", "l4-빵집", "l4-화장실"],
+  5: ["l5-일", "l5-이", "l5-삼", "l5-사", "l5-오", "l5-육", "l5-칠", "l5-팔", "l5-구", "l5-십", "l5-월요일", "l5-화요일", 
+    "l5-수요일", "l5-목요일", "l5-금요일", "l5-토요일", "l5-일요일", "l5-주말", "l5-며칠", "l5-시험", "l5-언제", "l5-무슨", "l5-생일", 
+    "l5-하고", "l5-크리스마스", "l5-파티", "l5-시간", "l5-미안하다", "l5-약속", "l5-같이", "l5-어제", "l5-COEX몰", "l5-카드", "l5-선물", 
+    "l5-세수하다", "l5-이를 닦다", "l5-거기", "l5-산책하다", "l5-사진을 찍다", "l5-누구", "l5-혼자", "l5-끝나다", "l5-그래서", "l5-내일", 
+    "l5-스케줄", "l5-지난주"],
+  6: ["l6-갈비탕", "l6-김밥", "l6-김치", "l6-김치찌개", "l6-냉면", "l6-라면", "l6-불고기", "l6-비빔밥", "l6-샌드위치", "l6-스파게티", 
+    "l6-피자", "l6-햄버거", "l6-귤", "l6-딸기", "l6-사과", "l6-수박", "l6-하나", "l6-둘", "l6-셋", "l6-넷", "l6-다섯", "l6-여섯", 
+    "l6-일곱", "l6-여덟", "l6-아홉", "l6-열", "l6-얼마", "l6-십원", "l6-오십원", "l6-백원", "l6-아이스크림", "l6-메뉴", "l6-좋아하다", 
+    "l6-우동", "l6-그래요?", "l6-여기요", "l6-맛있다", "l6-싸다", "l6-좋다", "l6-길", "l6-복잡하다", "l6-노래", "l6-아리랑", "l6-바지", 
+    "l6-운동화", "l6-아저씨", "l6-모두", "l6-또", "l6-배", "l6-키위", "l6-파인애플", "l6-박스", "l6-멜론", "l6-달걀", "l6-과자", 
+    "l6-케이크", "l6-아이스커피", "l6-에스프레소", "l6-돈가스", "l6-점심", "l6-오백원", "l6-천원", "l6-오천원", "l6-만원", "l6-오만원", 
+    "l6-앉다", "l6-주다", "l6-잠깐만", "l6-기다리다", "l6-빵", "l6-몇", "l6-맥주", "l6-급", "l6-물건", "l6-팔다", "l6-인치", "l6-아주", 
+    "l6-리모컨", "l6-깨끗하다", "l6-많이", "l6-권", "l6-전화하다", "l6-비싸다", "l6-깎아 주다"],
+  7: ["l7-흐리다", "l7-맑다", "l7-덥다", "l7-춥다", "l7-따뜻하다", "l7-시원하다", "l7-비가 오다", "l7-눈이 오다", "l7-계절", "l7-봄", 
+    "l7-여름", "l7-가을", "l7-겨울", "l7-쉽다", "l7-어렵다", "l7-맵다", "l7-가볍다", "l7-무겁다", "l7-날씨", "l7-어때요?", "l7-재미있다", 
+    "l7-동생", "l7-떡볶이", "l7-재미없다", "l7-도쿄", "l7-조심해서 오세요", "l7-런던", "l7-싱가포르", "l7-모스크바", "l7-어떻다", "l7-파리", 
+    "l7-요즘", "l7-쉬는 시간", "l7-이야기하다", "l7-고향", "l7-스키장", "l7-뉴욕", "l7-단풍", "l7-베이징", "l7-수영장", "l7-꽃", "l7-바다", 
+    "l7-생선", "l7-부산", "l7-작년", "l7-브라질", "l7-에서", "l7-브라질리아", "l7-항상", "l7-처음", "l7-하늘", "l7-눈사람", "l7-만들다", 
+    "l7-태국", "l7-수영하다", "l7-망고", "l7-선글라스", "l7-부채", "l7-슬리퍼"],
+  8: ["l8-골프를 치다", "l8-자전거를 타다", "l8-게임을 하다", "l8-테니스를 치다", "l8-농구를 하다", "l8-피아노를 치다", "l8-당구를 치다", 
+    "l8-스키를 타다", "l8-기타를 치다", "l8-스케이트를 타다", "l8-축구를 하다", "l8-낮잠을 자다", "l8-등산을 하다", "l8-산책을 하다", "l8-여행을 하다", 
+    "l8-노래방에 가다", "l8-찜질방에 가다", "l8-걷다", "l8-버스", "l8-타다", "l8-걸어서 가다", "l8-음악", "l8-듣다", "l8-뉴스", "l8-방송", 
+    "l8-잘", "l8-생활", "l8-조금", "l8-심심하다", "l8-한강", "l8-그런데", "l8-어떻게", "l8-가깝다", "l8-관악산", "l8-시청", "l8-정말", 
+    "l8-많다", "l8-자주", "l8-그래요", "l8-다음", "l8-피곤하다", "l8-크다", "l8-식혜", "l8-저기", "l8-수업", "l8-오후", "l8-운동장", 
+    "l8-번"],
+  9: ["l9-가족", "l9-할머니", "l9-할아버지", "l9-어머니", "l9-아버지", "l9-누나", "l9-형", "l9-언니", "l9-오빠", "l9-여동생", "l9-남동생", 
+    "l9-아내", "l9-남편", "l9-딸", "l9-아들", "l9-살", "l9-열", "l9-스물", "l9-서른", "l9-마흔", "l9-쉰", "l9-예순", "l9-일흔", 
+    "l9-여든", "l9-아흔", "l9-백", "l9-나이-연세", "l9-먹다/마시다-드시다", "l9-사람/명-분", "l9-이름-성함", "l9-있다-계시다", "l9-자다-주무시다", 
+    "l9-집-댁", "l9-운전", "l9-수학", "l9-인사하다", "l9-이쪽", "l9-한테서", "l9-뭘요", "l9-동아리", "l9-같은 과", "l9-역사", "l9-이분", 
+    "l9-우리", "l9-다니다", "l9-친절하다", "l9-사장님", "l9-전에", "l9-멋있다", "l9-부모님", "l9-미인", "l9-대학교", "l9-신문사", "l9-중학교", 
+    "l9-강아지", "l9-가족사진", "l9-웃다", "l9-취미"],
+  10: ["l10-새벽", "l10-아침", "l10-낮", "l10-저녁", "l10-밤", "l10-오전", "l10-오후", "l10-버스를 기다리다", "l10-버스를 타다", 
+    "l10-빨래하다", "l10-샤워하다", "l10-세수하다", "l10-요리하다", "l10-운전하다", "l10-일어나다", "l10-전화하다", "l10-청소하다", 
+    "l10-컴퓨터를 하다", "l10-회의하다", "l10-시", "l10-분", "l10-반", "l10-쯤", "l10-수업을 하다", "l10-시험을 보다", "l10-그리다", 
+    "l10-조금 후", "l10-이번", "l10-방학", "l10-주말 잘 보내다", "l10-데이트하다", "l10-강남", "l10-여의도", "l10-박물관", "l10-연습", 
+    "l10-인천", "l10-전주", "l10-전통", "l10-이메일"],
+  11: ["l11-머리", "l11-목", "l11-어깨", "l11-팔", "l11-손", "l11-가슴", "l11-배", "l11-허리", "l11-다리", "l11-무릎", "l11-발", 
+    "l11-몸", "l11-얼굴", "l11-눈", "l11-코", "l11-입", "l11-귀", "l11-기침을 하다", "l11-목이 아프다", "l11-열이 나다", 
+    "l11-콧물이 나다", "l11-아프다", "l11-바쁘다", "l11-배고프다", "l11-예쁘다", "l11-편지", "l11-쓰다", "l11-나쁘다", "l11-담배를 피우다", 
+    "l11-알겠다", "l11-늦다", "l11-감기에 걸리다", "l11-유행이다", "l11-약", "l11-푹 쉬다", "l11-말을 하다", "l11-오래", "l11-목욕하다", 
+    "l11-술", "l11-씻다", "l11-따뜻한 물", "l11-얼음물", "l11-손님", "l11-리포트", "l11-내년", "l11-결혼하다", "l11-괜찮다", 
+    "l11-다행이다", "l11-너무", "l11-무리하다", "l11-생신", "l11-내다", "l11-알람", "l11-끄다", "l11-걱정", "l11-발음", "l11-피시방", 
+    "l11-싸우다", "l11-이렇게"],
+  12: ["l12-공", "l12-실례지만 누구세요?", "l12-여보세요", "l12-전화번호", "l12-휴대폰 번호", "l12-문자를 받다", "l12-문자를 보내다", 
+    "l12-전화를 받다", "l12-전화를 하다", "l12-그렇습니다", "l12-오랜만이에요", "l12-일", "l12-사무실", "l12-뭘요", "l12-맛없다", "l12-왜", 
+    "l12-조금 전", "l12-늦잠", "l12-여행사", "l12-아까", "l12-그럼요", "l12-이따", "l12-다른", "l12-다", "l12-장소", "l12-몰라서"],
+  13: ["l13-버스", "l13-기차", "l13-비행기", "l13-배", "l13-택시", "l13-자전거", "l13-지하철", "l13-오토바이", "l13-타다", 
+    "l13-갈아타다", "l13-내리다", "l13-고속버스 터미널", "l13-기차역", "l13-버스 정류장", "l13-지하철역", "l13-멀다", "l13-얼마나", "l13-걸리다", 
+    "l13-시간", "l13-알아보다", "l13-몽고", "l13-닫다", "l13-돕다", "l13-칠판", "l13-울다", "l13-가위바위보", "l13-쭉", "l13-서울역", 
+    "l13-한국말", "l13-아직", "l13-세우다", "l13-경주", "l13-인천 터미널", "l13-김포공항", "l13-신호등", "l13-정문", "l13-호선", 
+    "l13-얼마 전", "l13-구급차", "l13-다음 날"],
+  14: ["l14-구두", "l14-모자", "l14-바지", "l14-셔츠", "l14-양복", "l14-운동화", "l14-원피스", "l14-치마", "l14-코트", "l14-신다", 
+    "l14-쓰다", "l14-입다", "l14-크다", "l14-작다", "l14-길다", "l14-짧다", "l14-높다", "l14-낮다", "l14-비싸다", "l14-싸다", 
+    "l14-불편하다", "l14-편하다", "l14-두껍다", "l14-얇다", "l14-귀엽다", "l14-똑똑하다", "l14-멋있다", "l14-예쁘다", "l14-친절하다", 
+    "l14-살다", "l14-열다", "l14-놀다", "l14-어떤", "l14-유행이다", "l14-무섭다", "l14-슬프다", "l14-키", "l14-청바지", "l14-체격이 좋다", 
+    "l14-마음", "l14-미니스커트", "l14-선물하다", "l14-보내다", "l14-드리다", "l14-한번", "l14-막걸리", "l14-도시", "l14-한복", 
+    "l14-티셔츠", "l14-스타일", "l14-단순하다", "l14-사탕", "l14-수료식", "l14-목도리", "l14-귀걸이", "l14-기쁘다", "l14-귀걸이를 하다", 
+    "l14-가지다", "l14-모르겠어요"],
+  15: ["l15-돈을 바꾸다", "l15-비행기 표를 예매하다", "l15-여권을 만들다", "l15-호텔을 예약하다", "l15-도착하다", "l15-돌아오다", "l15-여행하다", 
+    "l15-출발하다", "l15-경치가 아름답다", "l15-구경거리가 많다", "l15-맛있는 음식이 많다", "l15-물건 값이 싸다", "l15-사람도 없고 조용하다", "l15-반지", 
+    "l15-프러포즈", "l15-날", "l15-해운대", "l15-떠나다", "l15-안동", "l15-찜닭", "l15-평창", "l15-즐겁다", "l15-휴가", "l15-야구 경기", 
+    "l15-야구장", "l15-말", "l15-닭갈비", "l15-춘천", "l15-곳", "l15-신혼여행", "l15-미술관", "l15-남이섬", "l15-섬", "l15-삼악산", 
+    "l15-올라가다", "l15-보이다", "l15-막국수", "l15-질문"],
+  16: ["l16-계획하다", "l16-선물하다", "l16-식사하다", "l16-연락하다", "l16-준비하다", "l16-초대하다", "l16-축하하다", "l16-늦게", "l16-많이", 
+    "l16-빨리", "l16-열심히", "l16-일찍", "l16-잘", "l16-조금", "l16-천천히", "l16-모임", "l16-점수", "l16-음료수", "l16-별일", 
+    "l16-사 가다", "l16-이사를 하다", "l16-휴일", "l16-돈을 찾다", "l16-팝콘", "l16-춤을 추다", "l16-들어오다", "l16-아니에요", "l16-곧", 
+    "l16-시간을 보내다", "l16-참", "l16-이메일 주소", "l16-몰라요", "l16-답장", "l16-놀이", "l16-세계"]
+};
+var WRITE_POS_SHORT = { "名词": "名", "动词": "动", "形容词": "形", "副词": "副",
+  "代词": "代", "数词": "数", "短语": "词组", "句子": "句", "冠形词": "冠",
+  "依存名词": "依名", "感叹词": "感", "助词": "助", "后缀": "后缀", "量词": "量" };
+function writeWordsFor(lesson) {
+  var ids = WRITE_ORDER[lesson] || [];
+  var words = ids.map(function (id) { return WORD_BY_ID[id]; })
+    .filter(function (w) { return !!w; });
+  return words.length ? words : lessonWordsOf(lesson).slice();
+}
+function writeStats(lesson, dir) {
+  if (!DB.writeStats) DB.writeStats = {};
+  var key = lesson + "-" + dir;
+  if (!DB.writeStats[key]) {
+    DB.writeStats[key] = { done: 0, correct: 0, rounds: 0, bestPct: 0, lastPct: 0 };
+  }
+  return DB.writeStats[key];
+}
+function startWrite(lesson, dir, order) {
+  var words = writeWordsFor(lesson);
+  if (!words.length) { notice("这一课还没有可默写的词。"); return; }
+  if (order === "shuffle") words = shuffle(words);
+  UI.write = {
+    lesson: lesson, dir: dir === "kozh" ? "kozh" : "zhko",
+    order: order === "shuffle" ? "shuffle" : "pdf",
+    items: words, answers: words.map(function () { return ""; }),
+    graded: false, results: null, correct: 0,
+    confirmBlank: false, showWrongOnly: false,
+    koShift: false, showKb: false, focusIdx: 0
+  };
+  UI.writeDir = UI.write.dir;
+  UI.writeOrder = UI.write.order;
+  UI.view = "write";
+  render();
+  var sc = appEl.querySelector(".scroll");
+  if (sc) sc.scrollTop = 0;
+}
+/* 中文答案归一化：空格标点括号不算差别（和韩语判题同一把尺子） */
+function normalizeZh(s) {
+  var t = String(s == null ? "" : s);
+  if (t.normalize) t = t.normalize("NFC");
+  return t.replace(/[\s，。；;、：:？?！!·…—\-/()（）「」“”‘’"']/g, "").toLowerCase().trim();
+}
+/* 一个词的中文意思可接受写法：分号/斜杠分开的任一义项、全写、
+   括号可省可留（打（小时）工→打工/打小时工）、开头的拉丁字母
+   可省（N首尔塔→首尔塔、COEX购物中心→购物中心） */
+function zhVariants(meaning) {
+  var out = {}, parts = String(meaning).split(/[；;、，,/]/);
+  function add(v) {
+    var n = normalizeZh(v);
+    if (n) out[n] = 1;
+    var noParen = String(v).replace(/（[^）]*）|\([^)]*\)/g, "");
+    var n2 = normalizeZh(noParen);
+    if (n2) out[n2] = 1;
+    var noLatin = noParen.replace(/^[A-Za-z]+/, "");
+    var n3 = normalizeZh(noLatin);
+    if (n3) out[n3] = 1;
+  }
+  add(meaning);
+  parts.forEach(add);
+  return out;
+}
+/* 一个词的韩文可接受写法：斜杠/连字符分开的任一写法或全写
+   （사람/명-분→사람/명/分…、먹다/마시다-드시다→먹다/마시다/드시다） */
+function koVariants(ko) {
+  var out = {};
+  function add(v) {
+    var n = normalizeSpelling(v);
+    if (n) out[n] = 1;
+  }
+  add(ko);
+  String(ko).split(/[/\-]/).forEach(add);
+  return out;
+}
+function writeAnswerOk(word, input, dir, lessonWords) {
+  var mine = dir === "zhko" ? normalizeSpelling(input) : normalizeZh(input);
+  if (!mine) return false;
+  if (dir === "kozh") return !!zhVariants(word.meaning)[mine];
+  if (koVariants(word.ko)[mine]) return true;
+  /* 同一课里中文意思完全相同的词（学习=공부하다/배우다、您好=
+     안녕하세요/안녕하십니까），看中文默韩文时写哪个都算对，
+     不让同学在两个一样的问题上猜老师想要哪个 */
+  var myZh = normalizeZh(word.meaning);
+  for (var i = 0; i < lessonWords.length; i++) {
+    var w = lessonWords[i];
+    if (w.id !== word.id && normalizeZh(w.meaning) === myZh &&
+        koVariants(w.ko)[mine]) return true;
+  }
+  return false;
+}
+function syncWriteAnswersFromDOM() {
+  var wr = UI.write;
+  if (!wr) return;
+  var inputs = appEl.querySelectorAll(".write-input");
+  for (var i = 0; i < inputs.length; i++) {
+    var idx = Number(inputs[i].dataset.idx);
+    if (idx >= 0 && idx < wr.answers.length) wr.answers[idx] = inputs[i].value;
+  }
+}
+function writeFilledCount() {
+  var wr = UI.write;
+  if (!wr) return 0;
+  return wr.answers.filter(function (a) { return a.trim(); }).length;
+}
+function gradeWrite() {
+  var wr = UI.write;
+  if (!wr || wr.graded) return;
+  syncWriteAnswersFromDOM();
+  var blanks = wr.items.length - writeFilledCount();
+  if (blanks > 0 && !wr.confirmBlank) {
+    wr.confirmBlank = true;
+    notice("还有 " + blanks + " 个没写，空着的算错。再点一次「交卷」就判分。");
+    render();
+    return;
+  }
+  var lessonWords = writeWordsFor(wr.lesson);
+  wr.results = wr.items.map(function (w, i) {
+    return writeAnswerOk(w, wr.answers[i], wr.dir, lessonWords);
+  });
+  wr.correct = wr.results.filter(Boolean).length;
+  wr.graded = true;
+  wr.showKb = false;
+  var pct = Math.round(wr.correct / wr.items.length * 100);
+  var st = writeStats(wr.lesson, wr.dir);
+  st.done += wr.items.length;
+  st.correct += wr.correct;
+  st.rounds++;
+  st.lastPct = pct;
+  if (pct > st.bestPct) st.bestPct = pct;
+  persist();
+  playFx(pct >= 60);
+  render();
+  var sc = appEl.querySelector(".scroll");
+  if (sc) sc.scrollTop = 0;
+}
+function writeDirLabel(dir) {
+  return dir === "kozh" ? "韩文 → 中文" : "中文 → 韩文";
+}
+function writeHTML() {
+  var wr = UI.write;
+  if (!wr) {
+    var dir = UI.writeDir === "kozh" ? "kozh" : "zhko";
+    var order = UI.writeOrder === "shuffle" ? "shuffle" : "pdf";
+    var dirCard = function (d, title, sub) {
+      return '<button type="button" class="glass write-dir' + (dir === d ? " on" : "") +
+        '" aria-label="默写方向 ' + title + '，' + sub + '" aria-pressed="' + (dir === d) +
+        '" data-action="write-dir" data-dir="' + d + '">' +
+        '<span class="write-dir-t">' + title + "</span>" +
+        '<span class="small muted">' + sub + "</span></button>";
+    };
+    var cards = LESSONS.map(function (l) {
+      var st = (DB.writeStats && DB.writeStats[l.lesson + "-" + dir]) || null;
+      var count = writeWordsFor(l.lesson).length;
+      return '<button type="button" class="glass dict-lesson" aria-label="开始第' + l.lesson +
+        '课默写，' + writeDirLabel(dir) + '，' + esc(l.zhTitle) +
+        '" data-action="write-lesson" data-lesson="' + l.lesson + '">' +
+        '<span style="display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap">' +
+        '<span style="font-size:1.125rem;font-weight:700">第' + l.lesson + "课</span>" +
+        '<span class="muted">' + esc(l.koTitle) + " · " + esc(l.zhTitle) + "</span></span>" +
+        '<span class="small muted" style="display:block;margin-top:.375rem;line-height:1.6">' +
+        "整课 " + count + " 个词一张默写纸" +
+        (st && st.rounds
+          ? " · 这个方向默过 " + st.rounds + " 次，上次 " + st.lastPct +
+            "%，最好 " + st.bestPct + "%"
+          : " · 这个方向还没默过") +
+        "</span></button>";
+    }).join("");
+    return '<p class="small muted" style="margin:.25rem 0 0;line-height:1.7">' +
+      "像默写纸一样整课默：只用单词表里的词。先选方向，再点一课开始，写完交卷判分。" +
+      "</p>" +
+      '<div class="write-dirs" role="group" aria-label="选择默写方向">' +
+      dirCard("zhko", "中文 → 韩文", "看中文，默写韩文") +
+      dirCard("kozh", "韩文 → 中文", "看韩文，默写中文意思") +
+      "</div>" +
+      '<div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:1rem">' +
+      '<span class="small muted" style="font-weight:600">顺序</span>' +
+      '<button type="button" class="chip' + (order === "pdf" ? " on" : "") +
+      '" aria-label="按单词表顺序默写" aria-pressed="' + (order === "pdf") +
+      '" data-action="write-order" data-order="pdf">按单词表顺序</button>' +
+      '<button type="button" class="chip' + (order === "shuffle" ? " on" : "") +
+      '" aria-label="打乱顺序默写" aria-pressed="' + (order === "shuffle") +
+      '" data-action="write-order" data-order="shuffle">打乱顺序</button></div>' +
+      cards;
+  }
+  var total = wr.items.length;
+  var pct = wr.graded ? Math.round(wr.correct / total * 100) : 0;
+  var wrongCount = wr.graded ? total - wr.correct : 0;
+  var rowList = wr.items.map(function (w, i) {
+    if (wr.graded && wr.showWrongOnly && wr.results[i]) return "";
+    var prompt = wr.dir === "kozh" ? w.ko : w.meaning;
+    var answer = wr.dir === "kozh" ? w.meaning : w.ko;
+    var promptHTML = wr.dir === "kozh"
+      ? '<button type="button" class="write-prompt write-prompt-ko" lang="ko" aria-label="播放 ' +
+        esc(w.ko) + ' 发音" data-action="speak" data-text="' + esc(w.ko) + '">' +
+        esc(prompt) + "</button>"
+      : '<span class="write-prompt">' + esc(prompt) + "</span>";
+    var mark = "";
+    if (wr.graded) {
+      mark = wr.results[i]
+        ? '<span class="write-mark ok" aria-label="答对">✓</span>'
+        : '<span class="write-mark bad" aria-label="答错">✗</span>';
+    }
+    var correctHTML = "";
+    if (wr.graded && !wr.results[i]) {
+      correctHTML = '<span class="write-correct">正确答案：' +
+        (wr.dir === "zhko"
+          ? '<button type="button" class="write-correct-ko" lang="ko" aria-label="播放 ' +
+            esc(w.ko) + ' 发音" data-action="speak" data-text="' + esc(w.ko) + '">' +
+            esc(answer) + " " + icon("volume", 14) + "</button>"
+          : esc(answer)) +
+        (wr.answers[i].trim() ? "" : "（没写）") + "</span>";
+    }
+    return '<div class="write-row' +
+      (wr.graded ? (wr.results[i] ? " is-ok" : " is-bad") : "") + '">' +
+      '<span class="write-idx">' + (i + 1) + "</span>" +
+      promptHTML +
+      '<span class="write-pos">' + esc(WRITE_POS_SHORT[w.pos] || w.pos) + "</span>" +
+      '<span class="write-cell">' +
+      '<input class="write-input" data-idx="' + i + '" value="' + esc(wr.answers[i]) +
+      '" aria-label="第' + (i + 1) + "题，" + esc(prompt) + "，" +
+      (wr.dir === "kozh" ? "写中文意思" : "写韩文") + '"' +
+      (wr.dir === "zhko" ? ' lang="ko"' : "") +
+      ' enterkeyhint="next" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"' +
+      (wr.dir === "zhko" && wr.showKb && !wr.graded ? ' inputmode="none"' : "") +
+      (wr.graded ? " disabled" : "") + " />" +
+      mark + correctHTML + "</span></div>";
+  });
+  var headCols = '<div class="write-head" aria-hidden="true"><span>#</span>' +
+    "<span>" + (wr.dir === "kozh" ? "韩文" : "中文") + "</span><span>词性</span>" +
+    "<span>" + (wr.dir === "kozh" ? "中文（默写）" : "韩文（默写）") + "</span></div>";
+  var html = '<div style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin-top:.5rem">' +
+    '<span class="round-chip">第' + wr.lesson + "课默写 · " + writeDirLabel(wr.dir) + "</span>" +
+    '<span class="small muted" style="font-weight:600" id="write-filled">' +
+    (wr.graded
+      ? "答对 " + wr.correct + " / " + total + "（" + pct + "%）"
+      : "已填 " + writeFilledCount() + " / " + total) +
+    "</span>" +
+    '<button type="button" class="small muted" style="margin-left:auto;text-decoration:underline;text-underline-offset:4px" data-action="write-exit">选其他课</button></div>' +
+    '<section class="write-paper" aria-label="第' + wr.lesson + '课单词默写纸">' +
+    '<h2 class="write-title">第' + wr.lesson + "课&nbsp;单词默写</h2>" +
+    '<p class="write-sub">' + writeDirLabel(wr.dir) +
+    (wr.dir === "kozh" ? "（看韩文写意思）" : "（看中文写韩文）") + "</p>" +
+    '<div class="write-meta"><span>日期：' + todayStr() + "</span>" +
+    "<span>共 " + total + " 个词</span>" +
+    "<span>得分：" + (wr.graded ? wr.correct + " / " + total + " · " + pct + "%" : "＿＿＿") +
+    "</span></div>" +
+    (wr.graded
+      ? '<p class="write-score ' + (pct >= 60 ? "ok" : "bad") + '">' +
+        (wrongCount === 0
+          ? "全对！这一课默得干干净净。"
+          : "答对 " + wr.correct + " 个，错 " + wrongCount +
+            " 个，错的下面标了正确答案，订正完再默一遍。") + "</p>"
+      : "") +
+    '<div class="write-grid' + (wr.showWrongOnly ? " one-col" : "") + '">' +
+    '<div class="write-col">' + headCols +
+    rowList.slice(0, Math.ceil(total / 2)).join("") + "</div>" +
+    '<div class="write-col">' +
+    headCols.replace('class="write-head"', 'class="write-head write-head-2"') +
+    rowList.slice(Math.ceil(total / 2)).join("") + "</div></div></section>";
+  /* 底部操作条：交卷/成绩按钮一直够得着，韩语键盘也挂在这里 */
+  html += '<div class="write-bar">';
+  if (!wr.graded) {
+    html += '<div class="write-bar-row">' +
+      (wr.dir === "zhko"
+        ? '<button type="button" class="pill pill-glass" aria-pressed="' + !!wr.showKb +
+          '" data-action="write-kb">' + icon("keyboard", 16) +
+          (wr.showKb ? "收起韩语键盘" : "韩语键盘") + "</button>"
+        : "") +
+      '<button type="button" class="pill pill-accent write-submit" data-action="write-submit">' +
+      (wr.confirmBlank ? "空着的算错，交卷判分" : "交卷") + "</button></div>";
+    if (wr.dir === "zhko" && wr.showKb) html += koreanKeyboardHTML();
+  } else {
+    html += '<div class="write-bar-row">' +
+      (wrongCount > 0
+        ? '<button type="button" class="pill pill-glass" aria-pressed="' + !!wr.showWrongOnly +
+          '" data-action="write-wrong-only">' +
+          (wr.showWrongOnly ? "看全部" : "只看错题（" + wrongCount + "）") + "</button>"
+        : "") +
+      '<button type="button" class="pill pill-accent" data-action="write-again">再默一遍</button>' +
+      '<button type="button" class="pill pill-glass" data-action="write-shuffle">打乱重默</button>' +
+      '<button type="button" class="pill pill-glass" data-action="write-flip">' +
+      (wr.dir === "zhko" ? "换韩文→中文" : "换中文→韩文") + "</button>" +
+"</div>";
+  }
+  html += "</div>";
   return html;
 }
 
@@ -4209,6 +4754,15 @@ function bgmSettingsHTML() {
     'style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden" aria-label="选择要导入的音乐文件" />' +
     '<p class="small muted" style="margin:.5rem 0 0;line-height:1.6">' +
     "导入的歌存在这台设备里（不上传），加入上面的播放列表，和内置曲目一起切歌、循环、调响度；不想要了点垃圾桶删除。</p>" +
+    /* 导入自检：真走一遍导入流程再自动删掉，发版前/手机上都能验 */
+    '<button type="button" class="glass" aria-label="导入自检，试导入一首歌验证导入是否正常" data-action="bgm-selftest" ' +
+    'style="margin-top:.625rem;display:flex;width:100%;align-items:center;gap:.875rem;border-radius:1rem;padding:.75rem 1rem;text-align:left">' +
+    '<span style="display:flex;align-items:center;gap:.625rem;font-weight:600;flex:1">' + icon("check", 18) +
+    (BGM.selfTesting ? "自检中…" : "导入自检") + "</span>" +
+    '<span class="small muted">试导入一首歌，验完自动删掉</span></button>' +
+    (BGM.selfTest
+      ? '<p class="small" role="status" style="margin:.5rem 0 0;line-height:1.6">' + esc(BGM.selfTest) + "</p>"
+      : "") +
     /* 授权长文默认折叠隐藏（2026-12-16 用户定：没必要公示的信息
        不露在设置页）；CC BY 4.0 需署名，完整出处留在这里点开看。 */
     '<details class="bgm-credit"><summary>音乐授权</summary><p>' +
@@ -4392,7 +4946,7 @@ function settingsHTML() {
     '<span style="min-width:0;flex:1">' +
     '<span style="display:flex;align-items:center;gap:.625rem;font-weight:600">' + icon("volume", 19) + "第1–16课新发音 · 逐个试听</span>" +
     '<span class="small muted" style="display:block;margin-top:.25rem;line-height:1.55">' +
-    "775 个词、全部例句和搭配自己生成，同一个声音；带 k/t/g 强收音的 104 个词尾音已收住不发出来，先听「国籍」试一下；还能下载第1–16课语音包离线听。</span></span>" +
+    "775 个词全部去 NAVER 词典核对标准发音后重新生成，220 个词读法和拼写不一样都改对了并标了读作；带 k/t/g 强收音的词尾音收住不发出来。还能下载第1–16课语音包离线听。</span></span>" +
     '<span class="small muted" style="display:flex;align-items:center;gap:4px;flex-shrink:0">试听' + icon("chevR", 16) + "</span></button></section>";
   html += '<section style="margin-top:2rem"><h2 class="set-h">更新公告</h2>' +
     '<button type="button" class="glass" data-action="open-update-notice" ' +
@@ -7131,7 +7685,7 @@ function saveSessionSnapshot() {
       detailWordId: UI.detailWord ? UI.detailWord.id : null,
       showCalendar: !!UI.showCalendar, calendarCursor: UI.calendarCursor,
       scheduled: UI.scheduled || {},
-      session: null, learnPlan: null, spellCheckpoint: null,
+      session: null, learnPlan: null, spellCheckpoint: null, write: null,
       settlement: null, doneResults: null
     };
     if (s) {
@@ -7195,6 +7749,21 @@ function saveSessionSnapshot() {
     if (UI.doneResults) {
       snap.doneResults = { results: UI.doneResults.results.map(serResult), mode: UI.doneResults.mode, coinGain: UI.doneResults.coinGain || [] };
     }
+    /* 默写纸写一半刷新/切后台回来还在：题目顺序、已填答案、判分结果都存 */
+    if (UI.write) {
+      syncWriteAnswersFromDOM();
+      snap.write = {
+        lesson: UI.write.lesson, dir: UI.write.dir, order: UI.write.order,
+        itemIds: UI.write.items.map(function (w) { return w.id; }),
+        answers: UI.write.answers.slice(),
+        graded: !!UI.write.graded,
+        results: UI.write.results ? UI.write.results.slice() : null,
+        correct: UI.write.correct | 0,
+        showWrongOnly: !!UI.write.showWrongOnly
+      };
+    }
+    snap.writeDir = UI.writeDir;
+    snap.writeOrder = UI.writeOrder;
     window.localStorage.setItem(SESSION_KEY, JSON.stringify(snap));
   } catch (e) { /* 存不下就放弃快照，进度 DB 不受影响 */ }
 }
@@ -7217,7 +7786,32 @@ function restoreSessionSnapshot() {
   var snap = null;
   try { snap = JSON.parse(raw); } catch (e) { return; }
   if (!snap || snap.v !== 1) return;
-  if (["home", "book", "grammar", "favorites", "settings", "wallpaper"].indexOf(snap.view) >= 0) UI.view = snap.view;
+  if (["home", "book", "grammar", "favorites", "settings", "wallpaper", "dictation", "write"].indexOf(snap.view) >= 0) UI.view = snap.view;
+  if (snap.writeDir === "kozh" || snap.writeDir === "zhko") UI.writeDir = snap.writeDir;
+  if (snap.writeOrder === "shuffle" || snap.writeOrder === "pdf") UI.writeOrder = snap.writeOrder;
+  if (snap.write && Array.isArray(snap.write.itemIds)) {
+    var writeItems = deWords(snap.write.itemIds);
+    if (writeItems && writeItems.length === snap.write.itemIds.length) {
+      UI.write = {
+        lesson: snap.write.lesson | 0,
+        dir: snap.write.dir === "kozh" ? "kozh" : "zhko",
+        order: snap.write.order === "shuffle" ? "shuffle" : "pdf",
+        items: writeItems,
+        answers: writeItems.map(function (_, i) {
+          return (Array.isArray(snap.write.answers) && typeof snap.write.answers[i] === "string")
+            ? snap.write.answers[i] : "";
+        }),
+        graded: !!snap.write.graded,
+        results: (snap.write.graded && Array.isArray(snap.write.results) &&
+          snap.write.results.length === writeItems.length)
+          ? snap.write.results.map(Boolean) : null,
+        correct: snap.write.correct | 0,
+        confirmBlank: false, showWrongOnly: !!snap.write.showWrongOnly,
+        koShift: false, showKb: false, focusIdx: 0
+      };
+      if (UI.write.graded && !UI.write.results) UI.write.graded = false;
+    }
+  }
   if (typeof snap.grammarLesson === "number" && GRAMMAR[snap.grammarLesson]) UI.grammarLesson = snap.grammarLesson;
   UI.bookLesson = typeof snap.bookLesson === "number" ? snap.bookLesson : null;
   UI.detailWord = snap.detailWordId ? (WORD_BY_ID[snap.detailWordId] || null) : null;
@@ -7515,7 +8109,7 @@ var KO_ROW2 = "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ".split("");
 var KO_ROW3 = "ㅋㅌㅊㅍㅠㅜㅡ".split("");
 var KO_SHIFTED = { "ㅂ": "ㅃ", "ㅈ": "ㅉ", "ㄷ": "ㄸ", "ㄱ": "ㄲ", "ㅅ": "ㅆ", "ㅐ": "ㅒ", "ㅔ": "ㅖ" };
 function koreanKeyboardHTML() {
-  var s = UI.dict || sess();
+  var s = UI.dict || (UI.view === "write" ? UI.write : null) || sess();
   function letterKey(jamo) {
     var shown = s.koShift ? (KO_SHIFTED[jamo] || jamo) : jamo;
     return '<button type="button" class="kb-key" aria-label="韩语按键 ' + shown +
@@ -8749,9 +9343,10 @@ function render() {
   } else if (UI.view === "home") {
     html = homeHTML();
   } else {
-    var titles = { book: "词书", grammar: "语法区", dictation: "听写", admin: "站长后台", favorites: "生词本", settings: "设置", wallpaper: "背景", comments: "评论区", account: "个人主页", audioreview: "新发音试听" };
+    var titles = { book: "词书", grammar: "语法区", dictation: "听写", write: "默写", admin: "站长后台", favorites: "生词本", settings: "设置", wallpaper: "背景", comments: "评论区", account: "个人主页", audioreview: "新发音试听" };
     var body = UI.view === "admin" ? adminHTML()
       : UI.view === "dictation" ? dictationHTML()
+      : UI.view === "write" ? writeHTML()
       : UI.view === "grammar" ? grammarHTML()
       : UI.view === "book" ? bookHTML()
       : UI.view === "favorites" ? favoritesHTML()
@@ -9175,6 +9770,7 @@ function handleAction(action, el) {
       break;
     }
     case "bgm-delete": bgmDeleteImported(el.dataset.id); break;
+    case "bgm-selftest": bgmSelfTestImport(); break;
     case "dict-lesson": startDictation(Number(el.dataset.lesson)); break;
     case "dict-listen":
       if (dictCurrent()) speakKorean(dictCurrent().ko, settings().rate);
@@ -9186,6 +9782,38 @@ function handleAction(action, el) {
     case "dict-giveup": submitDictation(true); break;
     case "dict-next": nextDictation(); break;
     case "dict-exit": UI.dict = null; clearHW(); render(); break;
+    case "write-dir":
+      UI.writeDir = el.dataset.dir === "kozh" ? "kozh" : "zhko";
+      render(); break;
+    case "write-order":
+      UI.writeOrder = el.dataset.order === "shuffle" ? "shuffle" : "pdf";
+      render(); break;
+    case "write-lesson":
+      startWrite(Number(el.dataset.lesson), UI.writeDir, UI.writeOrder); break;
+    case "write-submit": gradeWrite(); break;
+    case "write-exit": UI.write = null; render(); break;
+    case "write-again":
+      if (UI.write) startWrite(UI.write.lesson, UI.write.dir, UI.write.order);
+      break;
+    case "write-shuffle":
+      if (UI.write) startWrite(UI.write.lesson, UI.write.dir, "shuffle");
+      break;
+    case "write-flip":
+      if (UI.write) startWrite(UI.write.lesson,
+        UI.write.dir === "zhko" ? "kozh" : "zhko", UI.write.order);
+      break;
+    case "write-wrong-only":
+      if (UI.write) { UI.write.showWrongOnly = !UI.write.showWrongOnly; render(); }
+      break;
+    case "write-kb":
+      if (UI.write) {
+        syncWriteAnswersFromDOM();
+        UI.write.showKb = !UI.write.showKb;
+        render();
+        var wInp = appEl.querySelector('.write-input[data-idx="' + UI.write.focusIdx + '"]');
+        if (wInp && UI.write.showKb) wInp.focus();
+      }
+      break;
     case "audio-review-lesson":
       stopAudioReview();
       UI.audioReviewLesson = Number(el.dataset.lesson) || 1;
@@ -9507,6 +10135,15 @@ function handleAction(action, el) {
     case "tile-pick": s.built = s.built.concat([el.dataset.s]); render(); break;
     case "tile-remove": s.built = s.built.filter(function (_, i) { return i !== Number(el.dataset.i); }); render(); break;
     case "ko-key": {
+      if (UI.view === "write" && UI.write && !UI.write.graded) {
+        var wIdx = UI.write.focusIdx;
+        UI.write.answers[wIdx] = hangulKeyInput(UI.write.answers[wIdx] || "", el.dataset.jamo);
+        var wShift = UI.write.koShift;
+        UI.write.koShift = false;
+        syncWriteInput(wIdx);
+        if (wShift) { syncWriteAnswersFromDOM(); render(); refocusWriteInput(); }
+        break;
+      }
       var keyT = UI.dict || s;
       var wasShift = keyT.koShift;
       keyT.spellInput = hangulKeyInput(keyT.spellInput, el.dataset.jamo);
@@ -9516,19 +10153,47 @@ function handleAction(action, el) {
       break;
     }
     case "ko-back": {
+      if (UI.view === "write" && UI.write && !UI.write.graded) {
+        var bIdx = UI.write.focusIdx;
+        UI.write.answers[bIdx] = hangulBackspace(UI.write.answers[bIdx] || "");
+        syncWriteInput(bIdx);
+        break;
+      }
       var kbBackT = UI.dict || s;
       kbBackT.spellInput = hangulBackspace(kbBackT.spellInput);
       syncSpellInput();
       break;
     }
     case "ko-space": {
+      if (UI.view === "write" && UI.write && !UI.write.graded) {
+        var spIdx = UI.write.focusIdx;
+        var spVal = UI.write.answers[spIdx] || "";
+        if (spVal && !spVal.endsWith(" ")) UI.write.answers[spIdx] = spVal + " ";
+        syncWriteInput(spIdx);
+        break;
+      }
       var spT = UI.dict || s;
       if (spT.spellInput && !spT.spellInput.endsWith(" ")) spT.spellInput += " ";
       syncSpellInput();
       break;
     }
-    case "ko-clear": { var clT = UI.dict || s; clT.spellInput = ""; syncSpellInput(); break; }
-    case "ko-shift": { var shT = UI.dict || s; shT.koShift = !shT.koShift; render(); break; }
+    case "ko-clear": {
+      if (UI.view === "write" && UI.write && !UI.write.graded) {
+        UI.write.answers[UI.write.focusIdx] = "";
+        syncWriteInput(UI.write.focusIdx);
+        break;
+      }
+      var clT = UI.dict || s; clT.spellInput = ""; syncSpellInput(); break;
+    }
+    case "ko-shift": {
+      if (UI.view === "write" && UI.write) {
+        syncWriteAnswersFromDOM();
+        UI.write.koShift = !UI.write.koShift;
+        render(); refocusWriteInput();
+        break;
+      }
+      var shT = UI.dict || s; shT.koShift = !shT.koShift; render(); break;
+    }
     /* checkpoint / settlement */
     case "checkpoint-spell":
       startSession(shuffle(UI.spellCheckpoint.words), "spell", { fromCheckpoint: true });
@@ -9544,6 +10209,21 @@ function handleAction(action, el) {
   }
 }
 var eventTarget = null;
+/* 默写纸韩语键盘：把状态里的答案写回当前题输入框并更新已填数，
+   不整页重渲染，免得光标和滚动位置跳走 */
+function syncWriteInput(idx) {
+  var input = appEl.querySelector('.write-input[data-idx="' + idx + '"]');
+  if (input && UI.write) input.value = UI.write.answers[idx] || "";
+  var filled = document.getElementById("write-filled");
+  if (filled && UI.write && !UI.write.graded) {
+    filled.textContent = "已填 " + writeFilledCount() + " / " + UI.write.items.length;
+  }
+}
+function refocusWriteInput() {
+  if (!UI.write) return;
+  var input = appEl.querySelector('.write-input[data-idx="' + UI.write.focusIdx + '"]');
+  if (input) input.focus();
+}
 function syncSpellInput() {
   var input = document.getElementById("spell-input");
   var target = UI.dict || sess();
@@ -9582,6 +10262,17 @@ appEl.addEventListener("input", function (e) {
       if (box) box.innerHTML = bookResultsHTML();
     };
     searchRaf = window.requestAnimationFrame ? requestAnimationFrame(update) : setTimeout(update, 16);
+  } else if (e.target.classList && e.target.classList.contains("write-input") && UI.write) {
+    var wIdx2 = Number(e.target.dataset.idx);
+    if (wIdx2 >= 0 && wIdx2 < UI.write.answers.length) {
+      UI.write.answers[wIdx2] = e.target.value;
+      UI.write.confirmBlank = false;
+      var filledEl = document.getElementById("write-filled");
+      if (filledEl && !UI.write.graded) {
+        filledEl.textContent = "已填 " + writeFilledCount() + " / " + UI.write.items.length;
+      }
+      saveSessionSnapshotSoon();
+    }
   } else if (e.target.id === "spell-input" && (UI.dict || sess())) {
     (UI.dict || sess()).spellInput = e.target.value;
     saveSessionSnapshotSoon();
@@ -9613,17 +10304,23 @@ appEl.addEventListener("input", function (e) {
    就被判错（군인、국적 这类带终声的词最容易中招） */
 var spellComposing = false;
 appEl.addEventListener("compositionstart", function (e) {
-  if (e.target.id === "spell-input") spellComposing = true;
+  if (e.target.id === "spell-input" ||
+      (e.target.classList && e.target.classList.contains("write-input"))) spellComposing = true;
 });
 appEl.addEventListener("compositionend", function (e) {
   if (e.target.id === "spell-input") {
     spellComposing = false;
     var target = UI.dict || sess();
     if (target) target.spellInput = e.target.value;
+  } else if (e.target.classList && e.target.classList.contains("write-input") && UI.write) {
+    spellComposing = false;
+    var cIdx = Number(e.target.dataset.idx);
+    if (cIdx >= 0 && cIdx < UI.write.answers.length) UI.write.answers[cIdx] = e.target.value;
   }
 });
 appEl.addEventListener("focusout", function (e) {
-  if (e.target.id === "spell-input") spellComposing = false;
+  if (e.target.id === "spell-input" ||
+      (e.target.classList && e.target.classList.contains("write-input"))) spellComposing = false;
 });
 appEl.addEventListener("submit", function (e) {
   if (e.target.id === "auth-form") {
@@ -9674,6 +10371,13 @@ document.addEventListener("drop", function (e) {
   }
 });
 appEl.addEventListener("focusin", function (e) {
+  if (e.target.classList && e.target.classList.contains("write-input") && UI.write) {
+    UI.write.focusIdx = Number(e.target.dataset.idx) || 0;
+    if (UI.write.showKb) {
+      var wEl = e.target;
+      setTimeout(function () { wEl.scrollIntoView({ block: "center", behavior: "smooth" }); }, 60);
+    }
+  }
   if (e.target.id === "spell-input") {
     var el = e.target;
     setTimeout(function () { el.scrollIntoView({ block: "center", behavior: "smooth" }); }, 300);
@@ -9692,6 +10396,16 @@ document.addEventListener("keydown", function (e) {
     return;
   }
   var typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
+  /* 默写纸里回车跳到下一题；韩语键盘组合中的回车只确认音节，不跳 */
+  if (target && target.classList && target.classList.contains("write-input") &&
+      e.key === "Enter" && !spellComposing && UI.write && !UI.write.graded) {
+    e.preventDefault();
+    var nextIdx = (Number(target.dataset.idx) || 0) + 1;
+    var nextInput = appEl.querySelector('.write-input[data-idx="' + nextIdx + '"]');
+    if (nextInput) { nextInput.focus(); nextInput.scrollIntoView({ block: "center", behavior: "smooth" }); }
+    else gradeWrite();
+    return;
+  }
   var s = sess();
   if (s) {
     var task = curTask();
@@ -9960,7 +10674,7 @@ function initOfflineCache() {
       "assets/data.js", "assets/ko-new-review.js", "assets/ko-ex-audio.js",
       "assets/app.js",
       "assets/apple-touch-icon.png", "assets/icon-192.png", "assets/icon-512.png"];
-    window.caches.open("hanyu-pwa-v14").then(function (c) {
+    window.caches.open("hanyu-pwa-v15").then(function (c) {
       warm.forEach(function (u) { c.add(u).catch(function () {}); });
     }).catch(function () {});
   }

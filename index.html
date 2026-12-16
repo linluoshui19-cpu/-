@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="首尔大学韩国语1单词：Learn三关、Review遗忘曲线、拼写与手写、内置发音录音。iPhone可添加到主屏幕全屏使用。" />
+<meta name="description" content="首尔大学韩国语1单词：Learn三关、Review遗忘曲线、听写、整课默写（中文默韩文/韩文默中文）、拼写与手写、内置发音。iPhone可添加到主屏幕全屏使用。" />
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef3f0" />
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101613" />
 <!-- v1.21 起拆为多文件：index.html 只留页面壳，代码/样式/词库/发音/
@@ -57,7 +57,37 @@
      （ko-audio/ko-textbook/ko-rerun/ko-fix/ko-new-9..16）
      整套移除，播放不回退别人的语音、不用系统语音包。
      v1.27 为发音定版，网页与 App 同步这一版
-     （version.json 1.27 / versionCode 28）。 -->
+     （version.json 1.27 / versionCode 28）。
+     同版听写改成只听每课的单词：dictItemsFor 只取本课 WORDS，
+     不再混搭配短语，每轮仍抽 20 题。
+     药店 약국 单独改版（2026-12-16）：旧版后半个音被切掉，
+     整词重新生成 assets/ko-trial-yakguk.mp3，试听页最上面
+     单独一条先听，同步进第4课连读包与语音包。
+     药局 NAVER 校准（2026-12-16）：약국 按 NAVER 词典标准
+     音标 [약꾹]（第二音节首音紧音化 ㄲ）重新生成，语调向下、
+     尾音只收住，同步第4课连读包与语音包，试听页最上面一条；
+     以后每个读音都去 NAVER 校准（用户定）。缓存升 v15。
+     v1.28：新增默写模式（主页每课学习「默写」入口）：整课一张
+     默写纸，中文→韩文 / 韩文→中文两种方向，只用 PDF 单词表
+     775 词，默认按 PDF 顺序（app.js 的 WRITE_ORDER，逐课从 PDF
+     提取对齐）或打乱；交卷判分、错题标正确答案、只看错题、
+     再默/换方向，每课每方向成绩存 DB.writeStats，写一半刷新
+     靠会话快照恢复。version.json 同步 1.28 / versionCode 29。
+     v1.29（NAVER 核对版，2026-12-16）：用户定以后全部去
+     NAVER 核对，本轮 775 词全部重新跑一遍。644 词 NAVER 有
+     词条逐个核对（609 词按词典标注读音生成、35 词词条未标
+     音标按拼写加标准音变），短语/专名/成对词逐个成分核对 +
+     音变规则；220 词读音与拼写不同，试听页标读作
+     （redo18.naver.prons）。仍是自己生成的声音，不用 NAVER
+     录音；语调向下、k/t/g 尾音只收住。语音包换 v129，
+     例句/搭配音频未动。缓存升 v16。version.json 同步
+     1.29 / versionCode 30。
+     同版导入自检（2026-12-16，用户定发之前自己试导入音乐、
+     成功再发）：设置「背景音乐」新增「导入自检」，现场生成
+     一小段 wav 走真导入同一条路（读字节→按文件头认格式→
+     IndexedDB 存本机→读回核对进播放列表→试解码→自动删除），
+     卡在哪一步如实报哪一步；发版前已在页面里实跑自检通过
+     才发。系统文件选择器那一下自检代替不了。 -->
 <script src="assets/native-bridge.js"></script>
 <!-- PWA / iPhone 添加到主屏幕：全屏、한 图标、启动图 -->
 <link rel="manifest" href="assets/manifest.webmanifest" />

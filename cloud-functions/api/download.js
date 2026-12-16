@@ -50,7 +50,7 @@ function getBlob(context) {
   try {
     const name = (context && context.env && context.env.DOWNLOAD_BLOB_STORE_NAME) ||
       BLOB_STORE_NAME;
-    const store = getStore({ name: name, consistency: "eventual" });
+    const store = getStore({ name: name, consistency: "strong" });
     if (!store || typeof store.get !== "function" ||
         typeof store.set !== "function") return null;
     return store;
@@ -96,7 +96,7 @@ function b64ToBytes(s) {
   return out;
 }
 async function loadMeta(store) {
-  const v = await store.get(META_KEY, { type: "text", consistency: "eventual" });
+  const v = await store.get(META_KEY, { type: "text", consistency: "strong" });
   if (!v) return null;
   try {
     const meta = typeof v === "object" ? v : JSON.parse(v);
@@ -106,7 +106,7 @@ async function loadMeta(store) {
   } catch (e) { return null; }
 }
 async function listChunkKeys(store) {
-  const res = await store.list({ prefix: CHUNK_PREFIX, consistency: "eventual" });
+  const res = await store.list({ prefix: CHUNK_PREFIX, consistency: "strong" });
   const blobs = (res && res.blobs) || [];
   return blobs.map(function (b) { return typeof b === "string" ? b : b.key; })
     .filter(Boolean);
@@ -186,7 +186,7 @@ async function handleDownload(store, request) {
       let text;
       try {
         text = await store.get(chunkKey(index),
-          { type: "text", consistency: "eventual" });
+          { type: "text", consistency: "strong" });
       } catch (e) { controller.error(e); return; }
       if (!text) {
         controller.error(new Error("missing chunk " + index));
@@ -273,7 +273,7 @@ async function handleUpload(store, context, request) {
     let sum = 0;
     for (let i = 0; i < chunkCount; i++) {
       const text = await store.get(chunkKey(i),
-        { type: "text", consistency: "eventual" });
+        { type: "text", consistency: "strong" });
       const len = text ? b64DecodedLength(text) : -1;
       const expect = i === chunkCount - 1
         ? totalSize - chunkSize * (chunkCount - 1) : chunkSize;

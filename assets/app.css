@@ -443,7 +443,7 @@ button.learn-card:hover{background:rgba(255,255,255,.60);}
 .lesson-row{display:flex;width:100%;align-items:center;justify-content:space-between;gap:1rem;
   padding:.875rem 0;text-align:left;border-bottom:1px solid var(--border);}
 /* ---- 重点句型 ---- */
-.grammar-entry{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-top:.25rem;flex-wrap:nowrap;}
+.grammar-entry{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-top:.25rem;flex-wrap:wrap;}
 .grammar-entry .s{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .grammar-entry .s{margin-top:0;}
 .grammar-entry-btn{flex-shrink:0;white-space:nowrap;display:inline-flex;align-items:center;gap:2px;min-height:32px;
@@ -1099,6 +1099,66 @@ html[data-bg-tone="light"] .avatar-buy.using{color:#1f7a5c;}
 .dict-progress i{display:block;height:100%;border-radius:999px;background:var(--accent);transition:width .3s ease;}
 .dict-wrong{display:flex;align-items:center;gap:.75rem;border-radius:1rem;padding:.875rem 1rem;margin-top:.625rem;}
 @media (prefers-reduced-motion: reduce){.dict-progress i{transition:none;}}
+/* ---- 默写（整课默写纸） ---- */
+.write-dirs{display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-top:1rem;}
+.write-dir{display:flex;flex-direction:column;align-items:center;gap:.25rem;border-radius:1rem;
+  padding:1rem .75rem;text-align:center;box-shadow:inset 0 0 0 1px var(--border);}
+.write-dir-t{font-size:1.125rem;font-weight:800;}
+.write-dir.on{box-shadow:inset 0 0 0 2px var(--accent);background:var(--accent-soft);}
+.write-paper{margin-top:1rem;margin-bottom:7rem;border-radius:1.25rem;background:var(--surface);
+  box-shadow:var(--shadow),inset 0 0 0 1px var(--border);padding:1.5rem 1.25rem 1rem;}
+.write-title{margin:0;text-align:center;font-size:1.5rem;font-weight:800;letter-spacing:.04em;}
+.write-sub{margin:.375rem 0 0;text-align:center;font-size:.875rem;color:var(--ink-soft);}
+.write-meta{display:flex;flex-wrap:wrap;gap:.375rem 1.5rem;margin-top:1rem;font-size:.875rem;color:var(--ink-soft);}
+.write-score{margin:1rem 0 0;border-radius:.875rem;padding:.75rem 1rem;font-weight:700;line-height:1.6;}
+.write-score.ok{background:var(--accent-soft);color:var(--accent);}
+.write-score.bad{background:rgba(217,83,79,.12);color:var(--danger);}
+.write-grid{margin-top:.75rem;}
+.write-head{display:grid;grid-template-columns:2rem minmax(0,1fr) 2.75rem minmax(0,1.15fr);
+  gap:.5rem;align-items:end;padding:.5rem 0;border-bottom:2px solid var(--text);
+  font-size:.8125rem;font-weight:700;color:var(--ink-soft);}
+.write-head-2{display:none;}
+.write-row{display:grid;grid-template-columns:2rem minmax(0,1fr) 2.75rem minmax(0,1.15fr);
+  gap:.5rem;align-items:center;padding:.45rem 0;border-bottom:1px solid var(--border);}
+.write-idx{color:var(--ink-soft);font-size:.875rem;text-align:right;padding-right:.25rem;}
+.write-prompt{font-size:1.0625rem;font-weight:600;line-height:1.4;word-break:keep-all;overflow-wrap:anywhere;}
+button.write-prompt{text-align:left;min-height:36px;padding:0;}
+.write-pos{font-size:.8125rem;color:var(--ink-soft);white-space:nowrap;}
+.write-cell{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .5rem;min-width:0;}
+.write-input{flex:1 1 6rem;min-width:0;min-height:40px;border:0;border-bottom:1.5px solid var(--ink-soft);
+  background:transparent;padding:.25rem .125rem;font-size:1.0625rem;font-weight:600;outline:none;border-radius:0;}
+.write-input:focus{border-bottom-color:var(--accent);border-bottom-width:2px;}
+.write-input:disabled{opacity:1;-webkit-text-fill-color:currentColor;}
+.write-row.is-ok .write-input{border-bottom-color:var(--accent);}
+.write-row.is-bad .write-input{border-bottom-color:var(--danger);color:var(--danger);}
+.write-mark{flex-shrink:0;font-weight:800;font-size:1.125rem;line-height:1;}
+.write-mark.ok{color:var(--accent);}
+.write-mark.bad{color:var(--danger);}
+.write-correct{flex:1 1 100%;font-size:.875rem;color:var(--danger);line-height:1.5;}
+.write-correct-ko{font:inherit;font-weight:700;color:var(--danger);display:inline-flex;align-items:center;gap:.25rem;min-height:32px;padding:0;}
+.write-bar{position:fixed;left:1.25rem;right:1.25rem;max-width:39.5rem;margin:0 auto;
+  bottom:calc(6rem + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+  z-index:4;border-radius:1.25rem;background:var(--glass-strong);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  box-shadow:var(--shadow),inset 0 0 0 1px var(--border);padding:.75rem;}
+.write-bar-row{display:flex;flex-wrap:wrap;gap:.625rem;justify-content:center;align-items:center;}
+.write-bar .pill{padding:.5rem .95rem;}
+.write-bar .ko-kb{margin-top:.75rem;}
+.write-submit{flex:1 1 10rem;font-size:1.0625rem;font-weight:700;}
+@media (min-width:700px){
+  .write-grid{display:grid;grid-template-columns:1fr 1fr;column-gap:2.5rem;align-items:start;}
+  .write-grid.one-col{display:block;}
+  .write-head-2{display:grid;}
+  .write-grid.one-col .write-head-2{display:none;}
+  .write-prompt{font-size:1rem;}
+  .write-input{font-size:1rem;}
+}
+@media (max-width:420px){
+  .write-paper{padding:1.25rem .875rem .75rem;}
+  .write-head,.write-row{grid-template-columns:1.625rem minmax(0,1fr) 2.375rem minmax(0,1.1fr);gap:.375rem;}
+  .write-prompt{font-size:1rem;}
+  .write-input{font-size:1rem;}
+}
 
 /* 启动封面：打开先全屏显示约 1.5 秒淡出，点击可跳过 */
 #cover-splash{position:fixed;inset:0;z-index:9999;background:#f6e7c8;overflow:hidden;cursor:pointer;transition:opacity .45s ease;}
@@ -1125,8 +1185,9 @@ html[data-bg-tone="light"] .avatar-buy.using{color:#1f7a5c;}
 .ar-tab.on .ar-new{background:rgba(255,255,255,.28);color:inherit;}
 @media (prefers-color-scheme:dark){.ar-new{background:rgba(95,211,165,.2);color:#8fe3c0;}}
 .ar-download{text-decoration:none;color:var(--text);min-height:44px;}
-.ar-kt{margin-left:.45rem;padding:.05rem .4rem;border-radius:999px;font-size:.6875rem;font-weight:700;
-  background:rgba(217,119,6,.16);color:#b45309;vertical-align:.08em;white-space:nowrap;}
+.ar-kt{display:inline-block;margin-left:.45rem;margin-top:.15rem;padding:.05rem .4rem;border-radius:999px;font-size:.6875rem;font-weight:700;
+  background:rgba(217,119,6,.16);color:#b45309;vertical-align:.08em;white-space:normal;overflow-wrap:anywhere;line-height:1.5;}
+.ar-word .small{overflow-wrap:anywhere;line-height:1.55;}
 @media (prefers-color-scheme:dark){.ar-kt{background:rgba(251,191,36,.18);color:#fcd34d;}}
 .ar-trial{margin-top:.875rem;padding:.875rem 1rem;border-radius:1rem;background:var(--accent-soft);
   border:1px solid var(--accent);display:flex;flex-wrap:wrap;align-items:center;gap:.75rem 1rem;}

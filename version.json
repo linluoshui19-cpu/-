@@ -1,9 +1,11 @@
 {
-  "apkUrl": "https://github.com/linluoshui19-cpu/-/releases/download/v1.27/luoshui-hanyu-v127.apk",
+  "apkUrl": "https://github.com/linluoshui19-cpu/-/releases/download/v1.29/luoshui-hanyu-v129.apk",
   "downloadPageUrl": "https://hanyu.qcxz.cn/update.html",
   "forceUpdate": false,
-  "notes": "发音定版：775个单词、全部例句和搭配都换成我们自己生成的发音，同一个声音，不再用老师/教材原音和旧录音。带k/t/g强收音的104个词尾音只收住不发出来。网页版和App同步这一版。",
-  "versionCode": 28,
-  "versionName": "1.27",
-  "webVersion": "1.27"
+  "notes": "单词发音全部去NAVER词典核对、重新跑了一遍：第1–16课全部775个词逐个查NAVER标准发音再自己生成，220个词实际读音和拼写不一样都改对了（약국读作[약꾹]、한국어读作[한구거]、읽다读作[익따]），试听页每行标了读作，还能下载新版语音包。语调向下、k/t/g尾音只收住不发出来。网页版和App同步这一版。",
+  "versionCode": 30,
+  "versionName": "1.29",
+  "webVersion": "1.29",
+  "apkSize": 89174684,
+  "apkSha256": "56a97ec5972b3bc978214858f71dc083e42b1dfe58b4809fbf3be2114bfff655"
 }

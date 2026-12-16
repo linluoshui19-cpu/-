@@ -37,7 +37,7 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
 <h1>洛水韩语</h1>
 <div class="sub">首尔大学韩国语 · 单词</div>
 <div class="ver"><div class="v" id="ver">正在读取最新版本…</div><div class="notes" id="notes"></div><div class="size" id="size"></div></div>
-<a class="btn" id="dl" href="https://hanyu.qcxz.cn/api/download" download="洛水韩语.apk">下载安卓版 APK</a>
+<a class="btn" id="dl" href="https://github.com/linluoshui19-cpu/-/releases/download/v1.29/luoshui-hanyu-v129.apk" download="洛水韩语.apk">下载安卓版 APK</a>
 <div class="progress" id="progress" hidden>
   <div class="track"><div class="bar" id="bar" role="progressbar" aria-label="下载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
   <div class="line"><span id="bytes">准备下载…</span><span class="pct" id="pct">0%</span></div>
@@ -520,6 +520,7 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
     typeof Promise === "function";
   if (canSegmented) {
     dlBtn.addEventListener("click", function (ev) {
+      if (apkUrl.indexOf("github.com") >= 0) return; /* GitHub 直链整包直下 */
       ev.preventDefault();   /* 不再整包直下（会 413），走分段拼 Blob */
       download();
     });
@@ -536,12 +537,17 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
       apkUrl = j.apkUrl;
       dlBtn.href = j.apkUrl;
     }
+    if (apkUrl.indexOf("github.com") >= 0 && Number(j.apkSize) > 0) {
+      sizeEl.textContent = "安装包约 " + fmtMB(Number(j.apkSize)) +
+        (j.versionName ? " · v" + j.versionName : "");
+    }
   }).catch(function () {
     document.getElementById("ver").textContent = "最新版本";
   }).then(function () {
     /* 提前读一次 meta，把安装包大小显示出来；失败不打扰，
        点下载时还会再读并给出明确提示。 */
     if (!canSegmented) return;
+    if (apkUrl.indexOf("github.com") >= 0) return; /* 直链无 meta 接口 */
     fetchMeta().then(function (meta) {
       var total = Number(meta.totalSize);
       var fileName = safeFileName(meta.fileName);
