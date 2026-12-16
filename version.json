@@ -1,5 +1,5 @@
 {
-  "apkUrl": "https://hanyu.qcxz.cn/api/download",
+  "apkUrl": "https://github.com/linluoshui19-cpu/-/releases/download/v1.27/luoshui-hanyu-v127.apk",
   "downloadPageUrl": "https://hanyu.qcxz.cn/update.html",
   "forceUpdate": false,
   "notes": "发音定版：775个单词、全部例句和搭配都换成我们自己生成的发音，同一个声音，不再用老师/教材原音和旧录音。带k/t/g强收音的104个词尾音只收住不发出来。网页版和App同步这一版。",
