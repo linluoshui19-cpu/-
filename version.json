@@ -1,11 +1,68 @@
 {
-  "apkUrl": "https://github.com/linluoshui19-cpu/-/releases/download/v1.30/luoshui-hanyu-v130.apk",
+  "apkUrl": "https://github.com/linluoshui19-cpu/-/releases/download/v1.31/luoshui-hanyu-v131.apk",
+  "apkParts": [
+    {
+      "url": "https://hanyu.qcxz.cn/download/v131/part-00.bin",
+      "size": 8388608,
+      "sha256": "ea5420dfd6ad2c3c0c0c3738c8bdaffb40de8a0d1bbd60fb0a188e2b6132b102"
+    },
+    {
+      "url": "https://hanyu.qcxz.cn/download/v131/part-01.bin",
+      "size": 8388608,
+      "sha256": "2421bf5dee6a3d860d62c9965265a2d928509b1538cd45147b0eae26e53c8784"
+    },
+    {
+      "url": "https://hanyu.qcxz.cn/download/v131/part-02.bin",
+      "size": 8388608,
+      "sha256": "07d5890b2617e2e18efb2326902d62a9fd1db1e83e17bec486e99b7328878328"
+    },
+    {
+      "url": "https://hanyu.qcxz.cn/download/v131/part-03.bin",
+      "size": 8388608,
+      "sha256": "14ab4e8824ba7d5587cceac6ccb6988af33db6954386425baa76fbb6ab46554e"
+    },
+    {
+      "url": "https://hanyu.qcxz.cn/download/v131/part-04.bin",
+      "size": 8388608,
+      "sha256": "dd4df7e7308d02b244e9f9d5f47837d2484b6a26e0328ecdc57352f1ce18c673"
+    },
+    {
+      "url": "https://hanyu.qcxz.cn/download/v131/part-05.bin",
+      "size": 8388608,
+      "sha256": "931b635853317727d0c656040a2a008e5659d2c8d26aa6479d50bf8454fdbc0d"
+    },
+    {
+      "url": "https://hanyu.qcxz.cn/download/v131/part-06.bin",
+      "size": 8388608,
+      "sha256": "257250740b1187956631503370bce25cf59878accbe076a7bc2cd764c3dec3f6"
+    },
+    {
+      "url": "https://hanyu.qcxz.cn/download/v131/part-07.bin",
+      "size": 8388608,
+      "sha256": "17dc2ab1063de8514377c2181d23da8a6168cff39683b7b6886a22cdd26626e2"
+    },
+    {
+      "url": "https://hanyu.qcxz.cn/download/v131/part-08.bin",
+      "size": 8388608,
+      "sha256": "b0154ad1b0e7eb5ebd6cdf5fba6756c9c1d0f50b8fd44afe246cd25d91ad9519"
+    },
+    {
+      "url": "https://hanyu.qcxz.cn/download/v131/part-09.bin",
+      "size": 8388608,
+      "sha256": "1de8d3881b6305967b47338a54583db2b8f956c4a2a2d4035cd631b6cf38de16"
+    },
+    {
+      "url": "https://hanyu.qcxz.cn/download/v131/part-10.bin",
+      "size": 5288604,
+      "sha256": "bee6ec10f785fb9a0ae76cc35f6b52d6dcbd58e2332f4d20e8421745eac5817e"
+    }
+  ],
   "downloadPageUrl": "https://hanyu.qcxz.cn/update.html",
   "forceUpdate": false,
-  "notes": "主页清理：拿掉了占在主页上的横幅和「下载离线版」按钮，主页只留签到、洛币、日常学习、每课学习和复习；App 设置里不再显示下载离线版、iPhone 添加到主屏幕这些网页版才用的栏，课卡上的字也不会再溢出来。网页版和 App 同步这一版。",
-  "versionCode": 31,
-  "versionName": "1.30",
-  "webVersion": "1.30",
+  "notes": "下载搬回国内了：安装包改放在我们自己的网站 hanyu.qcxz.cn 上下载，不用再跳国外网站；App 里点「应用内更新」也走国内下载。学习内容和上一版一样，主页保持干净。",
+  "versionCode": 32,
+  "versionName": "1.31",
+  "webVersion": "1.31",
   "apkSize": 89174684,
-  "apkSha256": "cdd342716cf3c25e6a8123752aa2da6f81d90cc0e8baa26f19c6871872d56925"
+  "apkSha256": "8ba93a366fa2c4c50d208045975fa3dd4fc3729b16274a864c2224233773d0e3"
 }

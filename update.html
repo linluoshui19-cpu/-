@@ -37,7 +37,7 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
 <h1>洛水韩语</h1>
 <div class="sub">首尔大学韩国语 · 单词</div>
 <div class="ver"><div class="v" id="ver">正在读取最新版本…</div><div class="notes" id="notes"></div><div class="size" id="size"></div></div>
-<a class="btn" id="dl" href="https://github.com/linluoshui19-cpu/-/releases/download/v1.30/luoshui-hanyu-v130.apk" download="洛水韩语.apk">下载安卓版 APK</a>
+<a class="btn" id="dl" href="https://github.com/linluoshui19-cpu/-/releases/download/v1.31/luoshui-hanyu-v131.apk" download="洛水韩语.apk">下载安卓版 APK</a>
 <div class="progress" id="progress" hidden>
   <div class="track"><div class="bar" id="bar" role="progressbar" aria-label="下载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
   <div class="line"><span id="bytes">准备下载…</span><span class="pct" id="pct">0%</span></div>
@@ -48,20 +48,15 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
 <a class="btn btn2" href="./">iPhone 打开网页版</a>
 <div class="tip">安卓：点上面按钮下载，下载完点开安装，覆盖旧版即可，学习进度不会丢。下载在本页进行，进度到 100% 会自动保存，下载中先别关这个页面。<br>iPhone：点「打开网页版」，在 Safari 里分享 → 添加到主屏幕。</div>
 <script>
-/* 下载 413 修复：APK 约 46MB，整包 GET /api/download 的响应超过
-   EdgeOne 网关上限会被回 413。改成点击后先读 ?meta=1 拿到总大小，
-   再用 Range 头按 2MiB 一段逐段拉（每段响应只有 2MiB，不触发
-   413；万一某段仍回 413 就自动对半拆小再拉），全部拉完在浏览器
-   里拼成 Blob 触发保存。进度条按已拉字节显示；某段失败自动重试，
-   中途取消/失败后已拉的段留在本页，再点可接着下。
-   已下载状态持久化（2026-12-16 修「下好切出去回来又让重新下」）：
-   每段同时存进 IndexedDB、状态记 localStorage；切出去页面被
-   浏览器回收或刷新后，回来自动恢复——下完的直接显示「已下载
-   好」并给出保存按钮（从存好的段拼包，不重新下载），没下完的
-   显示已下进度、点按钮接着下。换了新安装包（identity 变）旧段
-   作废。版本号读
-   version.json（当前 v1.27），本页不写死版本。安卓 App v1.27
-   起更新走应用内分段下载，本页留给旧版 App 和新装用户。 */
+/* v1.31 国内静态分片下载：APK 切成 <25MiB 的静态分片随网站
+   放在本站 download/vXXX/part-NN.bin（EdgeOne 静态加速流量
+   免费版不限量，不吃 Blob 数据传输额度），本页读 version.json
+   的 apkParts 清单逐片拉取、核对单片大小/sha256，拼成 Blob
+   再核对整包 sha256 后保存。进度按已拉字节显示；某片失败自动
+   重试，中途取消/失败后已拉的片留在本页，再点接着下。
+   已下载状态持久化：每片存 IndexedDB、状态记 localStorage，
+   切出去回来恢复（下完直接给保存入口、没下完接着下）。
+   apkUrl 直链只作无 JS/老浏览器兜底。 */
 (function () {
   var SEGMENT = 2 * 1024 * 1024;      /* 每段 2MiB，与服务端分片对齐 */
   var MIN_SEGMENT = 256 * 1024;       /* 413 时对半拆的下限 */
@@ -79,6 +74,12 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
   var sizeEl = document.getElementById("size");
 
   var apkUrl = dlBtn.href;
+  /* v1.31 国内静态分片：version.json 带 apkParts 清单时，
+     逐片从本站 download/vXXX/part-NN.bin 拉取拼包校验；
+     apkUrl 直链只作无 JS/老浏览器兜底与分片失败时提示。 */
+  var apkParts = null;
+  var versionInfo = null;
+  var versionPromise = null;
   var downloading = false;
   var cancelRequested = false;
   var controller = null;
@@ -256,48 +257,81 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
     cancelBtn.hidden = !busy;
   }
 
+  function loadVersion() {
+    if (versionPromise) return versionPromise;
+    versionPromise = fetch("version.json?t=" + Date.now(),
+      { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("读取版本信息失败（" + r.status + "），请稍后重试。");
+      return r.json();
+    }).then(function (j) {
+      versionInfo = j;
+      if (j.apkUrl) { apkUrl = j.apkUrl; dlBtn.href = j.apkUrl; }
+      if (j.apkParts && j.apkParts.length) apkParts = j.apkParts;
+      document.getElementById("ver").textContent =
+        "最新版本 v" + j.versionName;
+      document.getElementById("notes").textContent = j.notes || "";
+      if (Number(j.apkSize) > 0) {
+        sizeEl.textContent = "安装包约 " + fmtMB(Number(j.apkSize)) +
+          (j.versionName ? " · v" + j.versionName : "");
+      }
+      return j;
+    });
+    return versionPromise;
+  }
+
   function fetchMeta() {
-    return fetch(metaUrl(), { cache: "no-store" }).then(function (r) {
-      return r.json().catch(function () { return null; }).then(function (j) {
-        if (!r.ok || !j) throw new Error("读取安装包信息失败（" + r.status + "），请稍后重试。");
-        if (!j.uploaded) throw new Error("安装包还没准备好，请稍后再来下载，或先用网页版学习。");
-        if (!(Number(j.totalSize) > 0)) throw new Error("安装包信息不对，请稍后重试。");
-        return j;
-      });
+    return loadVersion().then(function (j) {
+      if (!apkParts) {
+        throw new Error("安装包还没准备好，请稍后再来下载，或先用网页版学习。");
+      }
+      var total = 0;
+      apkParts.forEach(function (pt) { total += Number(pt.size) || 0; });
+      if (!(total > 0) || total !== Number(j.apkSize)) {
+        throw new Error("安装包信息不对，请稍后重试。");
+      }
+      return {
+        totalSize: total,
+        sha256: j.apkSha256 || "",
+        fileName: "洛水韩语.apk",
+        versionName: j.versionName || "",
+        parts: apkParts
+      };
     });
   }
 
   /* 拉一段 [start,end]。回 {blob}；整包被服务端直接返回（200 且
      大小等于总大小）时回 {whole:blob}；413 时回 {tooLarge:true}
      让上层拆小；其余失败抛错由上层重试。 */
+  function partFor(start) {
+    var off = 0;
+    for (var i = 0; i < apkParts.length; i++) {
+      var sz = Number(apkParts[i].size) || 0;
+      if (off === start) return apkParts[i];
+      off += sz;
+    }
+    return null;
+  }
+
+  /* 拉一整片静态分片文件（每片 <25MiB，国内 CDN 直出）。
+     大小或单片 sha256 对不上抛错由上层重试这一片。 */
   function fetchSegment(start, end, total) {
-    var opts = {
-      cache: "no-store",
-      headers: { "Range": "bytes=" + start + "-" + end }
-    };
+    var part = partFor(start);
+    if (!part || Number(part.size) !== end - start + 1) {
+      return Promise.reject(new Error("安装包分片信息不对，请稍后重试。"));
+    }
+    var opts = {};
     if (controller) opts.signal = controller.signal;
-    return fetch(apkUrl, opts).then(function (r) {
-      if (r.status === 413) return { tooLarge: true };
-      if (r.status !== 206 && r.status !== 200) {
-        return r.json().catch(function () { return null; }).then(function (j) {
-          throw new Error((j && j.error) ||
-            ("下载失败（" + r.status + "），请检查网络后重试。"));
-        });
+    return fetch(part.url, opts).then(function (r) {
+      if (!r.ok) {
+        throw new Error("下载失败（" + r.status + "），请检查网络后重试。");
       }
-      var range = r.headers.get("content-range") || "";
-      return r.blob().then(function (blob) {
-        if (r.status === 200) {
-          if (blob.size === total) return { whole: blob };
-          throw new Error("服务器没有按段返回数据，请稍后重试。");
-        }
-        var m = /^bytes\s+(\d+)-(\d+)\/(\d+)$/.exec(range.trim());
-        if (m && (Number(m[1]) !== start || Number(m[2]) !== end ||
-                  Number(m[3]) !== total)) {
-          throw new Error("下载段对不上，正在重试…");
-        }
-        if (blob.size !== end - start + 1) {
-          throw new Error("这一段没下完整，正在重试…");
-        }
+      return r.blob();
+    }).then(function (blob) {
+      if (blob.size !== end - start + 1) {
+        throw new Error("这一片没下完整，正在重试…");
+      }
+      return verifySha(blob, part.sha256).then(function (ok) {
+        if (!ok) throw new Error("这一片校验没通过，正在重试…");
         return { blob: blob };
       });
     });
@@ -393,9 +427,12 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
 
       /* 待拉段队列；已缓存的段直接计入进度（取消/失败后接着下） */
       var queue = [];
-      for (var s = 0; s < total; s += SEGMENT) {
-        queue.push([s, Math.min(total - 1, s + SEGMENT - 1)]);
-      }
+      var off = 0;
+      meta.parts.forEach(function (pt) {
+        var sz = Number(pt.size) || 0;
+        queue.push([off, off + sz - 1]);
+        off += sz;
+      });
       var doneBytes = cachedBytes();
       setBusy(true, "正在下载…");
       showProgress(doneBytes, total,
@@ -520,34 +557,19 @@ h1{font-size:32px;margin:22px 0 6px;letter-spacing:2px}
     typeof Promise === "function";
   if (canSegmented) {
     dlBtn.addEventListener("click", function (ev) {
-      if (apkUrl.indexOf("github.com") >= 0) return; /* GitHub 直链整包直下 */
-      ev.preventDefault();   /* 不再整包直下（会 413），走分段拼 Blob */
+      ev.preventDefault();   /* 走国内分片拼 Blob，不整包直下 */
       download();
     });
   }
   /* 不支持 fetch/Blob 的老浏览器保留按钮原 href 整包直下兜底。 */
 
-  fetch("version.json?t=" + Date.now()).then(function (r) {
-    return r.json();
-  }).then(function (j) {
-    document.getElementById("ver").textContent =
-      "最新版本 v" + j.versionName;
-    document.getElementById("notes").textContent = j.notes || "";
-    if (j.apkUrl) {
-      apkUrl = j.apkUrl;
-      dlBtn.href = j.apkUrl;
-    }
-    if (apkUrl.indexOf("github.com") >= 0 && Number(j.apkSize) > 0) {
-      sizeEl.textContent = "安装包约 " + fmtMB(Number(j.apkSize)) +
-        (j.versionName ? " · v" + j.versionName : "");
-    }
-  }).catch(function () {
+  loadVersion().catch(function () {
     document.getElementById("ver").textContent = "最新版本";
+    versionPromise = null; /* 点下载时再试一次 */
   }).then(function () {
-    /* 提前读一次 meta，把安装包大小显示出来；失败不打扰，
-       点下载时还会再读并给出明确提示。 */
-    if (!canSegmented) return;
-    if (apkUrl.indexOf("github.com") >= 0) return; /* 直链无 meta 接口 */
+    /* 提前读分片清单，把安装包大小显示出来并恢复已下载状态；
+       失败不打扰，点下载时还会再读并给出明确提示。 */
+    if (!canSegmented || !apkParts) return;
     fetchMeta().then(function (meta) {
       var total = Number(meta.totalSize);
       var fileName = safeFileName(meta.fileName);
