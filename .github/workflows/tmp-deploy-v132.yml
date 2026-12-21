@@ -1,0 +1,65 @@
+name: tmp-deploy-v132
+on:
+  push:
+    paths:
+      - .github/workflows/tmp-deploy-v132.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble verify publish and deploy v1.32
+        run: |
+          set -euxo pipefail
+          mkdir -p /tmp/parts /tmp/site
+          gh release download tmp-deploy-v132 --pattern 'apk.part*' --pattern 'site.part*' --dir /tmp/parts
+          ls -l /tmp/parts
+          test "$(ls /tmp/parts | wc -l)" -eq 16
+          cat /tmp/parts/apk.part00 /tmp/parts/apk.part01 /tmp/parts/apk.part02 /tmp/parts/apk.part03 /tmp/parts/apk.part04 /tmp/parts/apk.part05 > /tmp/luoshui-hanyu-v132.apk
+          cat /tmp/parts/site.part00 /tmp/parts/site.part01 /tmp/parts/site.part02 /tmp/parts/site.part03 /tmp/parts/site.part04 /tmp/parts/site.part05 /tmp/parts/site.part06 /tmp/parts/site.part07 /tmp/parts/site.part08 /tmp/parts/site.part09 > /tmp/site.zip
+          echo "882a62b7c8fec61d57a909957cb82322a6144b13a5d533b102a7c6f3029fc94e  /tmp/luoshui-hanyu-v132.apk" | sha256sum -c -
+          echo "380ba7c60ec9e2c1d98a904bd0fc00fc75ac72f10fa6a12804407e6113a1e6d5  /tmp/site.zip" | sha256sum -c -
+          unzip -q /tmp/site.zip -d /tmp/site
+          ls -la /tmp/site
+          cat /tmp/site/version.json
+          python3 - <<'PY'
+          import json, hashlib
+          v = json.load(open('/tmp/site/version.json'))
+          print('versionName', v.get('versionName'), 'versionCode', v.get('versionCode'))
+          assert str(v.get('versionName')) == '1.32'
+          assert int(v.get('versionCode')) == 33
+          assert v.get('apkSha256') == '882a62b7c8fec61d57a909957cb82322a6144b13a5d533b102a7c6f3029fc94e'
+          assert 'v1.32/luoshui-hanyu-v132.apk' in v.get('apkUrl', '')
+          parts = v.get('apkParts') or []
+          assert parts, 'no apkParts'
+          h = hashlib.sha256()
+          for p in parts:
+              url = p['url']
+              assert '/download/v132/' in url, url
+              fn = '/tmp/site/download/v132/' + url.rsplit('/', 1)[-1]
+              data = open(fn, 'rb').read()
+              assert len(data) == p['size'], fn
+              assert hashlib.sha256(data).hexdigest() == p['sha256'], fn
+              h.update(data)
+          assert h.hexdigest() == '882a62b7c8fec61d57a909957cb82322a6144b13a5d533b102a7c6f3029fc94e', h.hexdigest()
+          open('/tmp/notes.txt', 'w').write((v.get('notes') or '').strip())
+          print('version.json and domestic parts OK', len(parts))
+          PY
+          grep -n '1\.32' /tmp/site/update.html | head -20
+          grep -n '1\.32' /tmp/site/index.html | head -20
+          ls -l /tmp/site/download/v132
+          gh release upload v1.32 /tmp/luoshui-hanyu-v132.apk --clobber
+          if [ -s /tmp/notes.txt ]; then gh release edit v1.32 --notes-file /tmp/notes.txt; fi
+          gh release edit v1.32 --draft=false --latest
+          rsync -a --delete --exclude .git --exclude .github --exclude cloud-functions /tmp/site/ ./
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git diff --cached --stat
+          if git diff --cached --quiet; then echo "no site changes"; else git commit -m "Deploy v1.32 site"; git push; fi
