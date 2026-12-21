@@ -1,68 +1,68 @@
 {
-  "apkUrl": "https://github.com/linluoshui19-cpu/-/releases/download/v1.31/luoshui-hanyu-v131.apk",
+  "apkUrl": "https://github.com/linluoshui19-cpu/-/releases/download/v1.32/luoshui-hanyu-v132.apk",
   "apkParts": [
     {
-      "url": "https://hanyu.qcxz.cn/download/v131/part-00.bin",
+      "url": "https://hanyu.qcxz.cn/download/v132/part-00.bin",
       "size": 8388608,
-      "sha256": "ea5420dfd6ad2c3c0c0c3738c8bdaffb40de8a0d1bbd60fb0a188e2b6132b102"
+      "sha256": "5f507f5b6b89dcacbef7b4f72dd3e1da352cad1fded3e38c817c27b226dbf7ac"
     },
     {
-      "url": "https://hanyu.qcxz.cn/download/v131/part-01.bin",
+      "url": "https://hanyu.qcxz.cn/download/v132/part-01.bin",
       "size": 8388608,
-      "sha256": "2421bf5dee6a3d860d62c9965265a2d928509b1538cd45147b0eae26e53c8784"
+      "sha256": "03c8ed312b27811cbd9e8c37d57d99015b7c2744ca0f52d97c2089f22c1944d2"
     },
     {
-      "url": "https://hanyu.qcxz.cn/download/v131/part-02.bin",
+      "url": "https://hanyu.qcxz.cn/download/v132/part-02.bin",
       "size": 8388608,
-      "sha256": "07d5890b2617e2e18efb2326902d62a9fd1db1e83e17bec486e99b7328878328"
+      "sha256": "9b8d27dacdead5ce47e72f9a2a80e2b2bc31db448700c1628a69997d51d59636"
     },
     {
-      "url": "https://hanyu.qcxz.cn/download/v131/part-03.bin",
+      "url": "https://hanyu.qcxz.cn/download/v132/part-03.bin",
       "size": 8388608,
-      "sha256": "14ab4e8824ba7d5587cceac6ccb6988af33db6954386425baa76fbb6ab46554e"
+      "sha256": "c3f77c8a14661b33eec8d1e03f72874320ecdcca1987257706625c20610e3e95"
     },
     {
-      "url": "https://hanyu.qcxz.cn/download/v131/part-04.bin",
+      "url": "https://hanyu.qcxz.cn/download/v132/part-04.bin",
       "size": 8388608,
-      "sha256": "dd4df7e7308d02b244e9f9d5f47837d2484b6a26e0328ecdc57352f1ce18c673"
+      "sha256": "2068a3ba3142f0913d04c8e00da696eb4e2d6341f1a7fbe537d7b653c2542ff6"
     },
     {
-      "url": "https://hanyu.qcxz.cn/download/v131/part-05.bin",
+      "url": "https://hanyu.qcxz.cn/download/v132/part-05.bin",
       "size": 8388608,
-      "sha256": "931b635853317727d0c656040a2a008e5659d2c8d26aa6479d50bf8454fdbc0d"
+      "sha256": "c243c9cbef348511cb05aafcb168719e79b5bb3a7910eb1e1f044325f2d40ae8"
     },
     {
-      "url": "https://hanyu.qcxz.cn/download/v131/part-06.bin",
+      "url": "https://hanyu.qcxz.cn/download/v132/part-06.bin",
       "size": 8388608,
-      "sha256": "257250740b1187956631503370bce25cf59878accbe076a7bc2cd764c3dec3f6"
+      "sha256": "6191795ddab47c51fbdcefb7dcbfff5d742b83898a37af66c880282b3deac488"
     },
     {
-      "url": "https://hanyu.qcxz.cn/download/v131/part-07.bin",
+      "url": "https://hanyu.qcxz.cn/download/v132/part-07.bin",
       "size": 8388608,
-      "sha256": "17dc2ab1063de8514377c2181d23da8a6168cff39683b7b6886a22cdd26626e2"
+      "sha256": "5b0acb1410b99ad7d4f46abd81f96890551bf81ee0608f90aa559b5677a33e6e"
     },
     {
-      "url": "https://hanyu.qcxz.cn/download/v131/part-08.bin",
+      "url": "https://hanyu.qcxz.cn/download/v132/part-08.bin",
       "size": 8388608,
-      "sha256": "b0154ad1b0e7eb5ebd6cdf5fba6756c9c1d0f50b8fd44afe246cd25d91ad9519"
+      "sha256": "4f6a22c9999ab6db7d7fd4225057abf051e8785d3b58bac49410364ef1df0a0c"
     },
     {
-      "url": "https://hanyu.qcxz.cn/download/v131/part-09.bin",
+      "url": "https://hanyu.qcxz.cn/download/v132/part-09.bin",
       "size": 8388608,
-      "sha256": "1de8d3881b6305967b47338a54583db2b8f956c4a2a2d4035cd631b6cf38de16"
+      "sha256": "cf11be1e66a27190513359ad6ba759acc9fa83961ec9065c269990ae80173f6b"
     },
     {
-      "url": "https://hanyu.qcxz.cn/download/v131/part-10.bin",
-      "size": 5288604,
-      "sha256": "bee6ec10f785fb9a0ae76cc35f6b52d6dcbd58e2332f4d20e8421745eac5817e"
+      "url": "https://hanyu.qcxz.cn/download/v132/part-10.bin",
+      "size": 5296796,
+      "sha256": "14ee6be9ae9682e7fd6e233026f369a260f397d9024b70d1b6a2f0d4724b81d9"
     }
   ],
   "downloadPageUrl": "https://hanyu.qcxz.cn/update.html",
   "forceUpdate": false,
-  "notes": "下载搬回国内了：安装包改放在我们自己的网站 hanyu.qcxz.cn 上下载，不用再跳国外网站；App 里点「应用内更新」也走国内下载。学习内容和上一版一样，主页保持干净。",
-  "versionCode": 32,
-  "versionName": "1.31",
-  "webVersion": "1.31",
-  "apkSize": 89174684,
-  "apkSha256": "8ba93a366fa2c4c50d208045975fa3dd4fc3729b16274a864c2224233773d0e3"
+  "notes": "修复复习默写串答（第二个词打字不再把第一个答案复制回来）；每学满十个新词弹出「恭喜您学习了十个单词，是否默写这十个单词」；手写优化：整词多音节一排写自动分段识别，ㅇ 圆圈容错放宽、初声与收音 ㅇ 分开判（아/어/오/우/이/영/왕 候选靠前）；默写界面新增手写输入。下载走国内分片，云端代理不变。",
+  "versionCode": 33,
+  "versionName": "1.32",
+  "webVersion": "1.32",
+  "apkSize": 89182876,
+  "apkSha256": "882a62b7c8fec61d57a909957cb82322a6144b13a5d533b102a7c6f3029fc94e"
 }

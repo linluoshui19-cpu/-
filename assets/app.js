@@ -1412,36 +1412,63 @@ function hangulBackspace(text) {
    （ㅏ/ㅓ/ㅑ/ㅕ/ㅐ/ㅔ/ㅣ）、底部独立笔画判终声、总笔画数
    是否落在该音节的合理区间。复杂字墨迹多不再占便宜：
    写 ㅇ+ㅏ 时 차/빵 这类无圆圈或带终声的字会被结构分压下去。
-   写单个字母也能选，选中后按组字规则拼进输入框。 */
+   写单个字母也能选，选中后按组字规则拼进输入框。
+   v1.32：整词多音节一次写在板上时按音节分段识别（投影空白 +
+   笔画顺序找分界），候选给整词组合；ㅇ 圆圈容错放宽（小圈、
+   没闭合、写歪都算），初声 ㅇ（左上/上部圆圈）与收音 ㅇ
+   （底部圆圈）分开判，영/왕 这种两个圈的也认；候选库补齐
+   全部初声 ㅇ / 收音 ㅇ 音节（왕 以前根本不在库里），模板
+   构建字母与 ㅇ 音节优先、正在拼的词的音节即时补建，不再
+   等整套模板建完才认得出 ㅇ。 */
 var HW = { strokes: [], cands: [], templates: null, timer: null, drawing: null, w: 0, h: 0, color: "",
-  context: "", typed: "" }; /* context = 正在拼的词，typed = 已输入部分，候选排序用 */
+  context: "", typed: "", segments: 1, builtChars: {} };
+/* context = 正在拼的词，typed = 已输入部分，候选排序用；
+   segments = 本次识别分出的音节数；builtChars = 模板已建的字符 */
 var HW_N = 40;
 function clearHW() {
-  HW.strokes = []; HW.cands = []; HW.drawing = null;
+  HW.strokes = []; HW.cands = []; HW.drawing = null; HW.segments = 1;
   if (HW.timer) { clearTimeout(HW.timer); HW.timer = null; }
 }
+var HW_LIGHT = {}; /* 补齐的 ㅇ 音节只建两套布局模板，控制构建时间 */
+function hwIsOieungSyllable(c) {
+  var syl = decomposeSyllable(c);
+  return !!syl && (syl.initial === "ㅇ" || syl.final === "ㅇ");
+}
 function hwChars() {
-  var seen = {}, out = [];
-  function addText(text) {
+  var seen = {}, book = [], rest = [];
+  function addTo(list, text) {
     String(text || "").split("").forEach(function (c) {
       var code = c.charCodeAt(0);
-      if (code >= 0xac00 && code <= 0xd7a3 && !seen[c]) { seen[c] = 1; out.push(c); }
+      if (code >= 0xac00 && code <= 0xd7a3 && !seen[c]) { seen[c] = 1; list.push(c); }
     });
   }
-  WORDS.forEach(function (w) { addText(w.ko); });
+  WORDS.forEach(function (w) { addTo(book, w.ko); });
   if (typeof EXAMPLES !== "undefined") {
     Object.keys(EXAMPLES).forEach(function (id) {
-      (EXAMPLES[id] || []).forEach(addText);
+      (EXAMPLES[id] || []).forEach(function (text) { addTo(book, text); });
     });
   }
-  /* 全部无终声音节：아/어/오 这类整音节手写不依赖词书是否收录 */
-  for (var i = 0; i < 19; i++) for (var m = 0; m < 21; m++) {
-    addText(String.fromCharCode(0xac00 + (i * 21 + m) * 28));
+  /* 全部初声 ㅇ / 收音 ㅇ 音节补齐：왕/영 这类词书没收的带 ㅇ
+     音节以前不在候选库里，怎么写都选不出来 */
+  for (var i = 0; i < 19; i++) for (var m = 0; m < 21; m++) for (var f = 0; f < 28; f++) {
+    var c = String.fromCharCode(0xac00 + (i * 21 + m) * 28 + f);
+    if (!seen[c] && hwIsOieungSyllable(c)) {
+      seen[c] = 1; HW_LIGHT[c] = 1; rest.push(c);
+    }
   }
-  (CHOSEONG.join("") + JUNGSEONG.join("") + JONGSEONG.join("")).split("").forEach(function (c) {
-    if (!seen[c]) { seen[c] = 1; out.push(c); }
-  });
-  return out;
+  /* 全部无终声音节：아/어/오 这类整音节手写不依赖词书是否收录 */
+  for (var i2 = 0; i2 < 19; i2++) for (var m2 = 0; m2 < 21; m2++) {
+    addTo(rest, String.fromCharCode(0xac00 + (i2 * 21 + m2) * 28));
+  }
+  /* 构建顺序：字母最先（ㅇ 单写马上能认），其次词书里带 ㅇ 的
+     音节、其余词书音节、补齐的 ㅇ 音节，最后其余无终声音节。
+     模板是分片异步建的，排后面的字符在建完前选不出来，
+     ㅇ 以前排在最后就是这么丢的。 */
+  var jamo = (CHOSEONG.join("") + JUNGSEONG.join("") + JONGSEONG.join(""))
+    .split("").filter(function (c, idx, arr) { return arr.indexOf(c) === idx; });
+  var bookO = book.filter(hwIsOieungSyllable);
+  var bookRest = book.filter(function (c) { return !hwIsOieungSyllable(c); });
+  return jamo.concat(bookO, bookRest, rest);
 }
 /* 宽高分别拉伸填满网格：手写时各部件比例和印刷体差很多，
    拉伸对齐比保宽高比更容易对上，宽高比本身单独计惩罚 */
@@ -1742,8 +1769,11 @@ function hwBuildChar(ch, ctx, out) {
   if (code >= 0xac00 && code <= 0xd7a3) {
     var idx = code - 0xac00;
     var fi = idx % 28;
-    /* 带终声的音节多建 variant 4/5 两套大终声布局（终声位置大小容错） */
-    for (var v = 0; v < (fi ? 6 : 4); v++) {
+    /* 带终声的音节多建 variant 4/5 两套大终声布局（终声位置大小容错）；
+       补齐的 ㅇ 音节只建居中 + 大终声两套，先保证选得出来 */
+    var variants = HW_LIGHT[ch] ? [1, 4] : null;
+    for (var vi = 0; vi < (variants ? variants.length : (fi ? 6 : 4)); vi++) {
+      var v = variants ? variants[vi] : vi;
       var vstrokes = hwComposeStrokes(CHOSEONG[Math.floor(idx / 588)],
         JUNGSEONG[Math.floor(idx / 28) % 21], fi ? JONGSEONG[fi - 1] : null, v);
       var vnorm = hwGridFromPoints(hwStrokePoints(vstrokes, 300));
@@ -1778,7 +1808,11 @@ function buildHWTemplates() {
       if (!HW_BUILD) return;
       var t0 = Date.now();
       while (HW_BUILD.i < HW_BUILD.chars.length && Date.now() - t0 < 24) {
-        hwBuildChar(HW_BUILD.chars[HW_BUILD.i++], HW_BUILD.ctx, HW_BUILD.out);
+        var ch = HW_BUILD.chars[HW_BUILD.i++];
+        if (!HW.builtChars[ch]) {
+          HW.builtChars[ch] = 1;
+          hwBuildChar(ch, HW_BUILD.ctx, HW_BUILD.out);
+        }
       }
       if (HW_BUILD.i < HW_BUILD.chars.length) { setTimeout(step, 0); return; }
       HW.templates = HW_BUILD.out;
@@ -1788,6 +1822,23 @@ function buildHWTemplates() {
     setTimeout(step, 0);
   }
   return HW_BUILD.out;
+}
+/* 正在拼的词的音节（和 ㅇ 字母）不等整套模板排队：即时补建，
+   刚打开手写板就写 아/영/왕 也选得出来 */
+function ensureHWChars(text) {
+  var chars = String(text || "").split("").concat(["ㅇ"]);
+  var need = chars.filter(function (c) { return c && !HW.builtChars[c]; });
+  if (!need.length) return;
+  var out = HW.templates || (HW_BUILD ? HW_BUILD.out : null);
+  if (!out) { buildHWTemplates(); out = HW_BUILD ? HW_BUILD.out : null; }
+  if (!out) return;
+  var cv = document.createElement("canvas");
+  cv.width = cv.height = 96;
+  var ctx = cv.getContext("2d", { willReadFrequently: true });
+  need.forEach(function (c) {
+    HW.builtChars[c] = 1;
+    hwBuildChar(c, ctx, out);
+  });
 }
 /* ---------- 结构判断：圆圈 / 中声方向 / 终声 / 笔画数 ----------
    模板距离分不清「圆圈+竖横」和斜线堆成的复杂字，结构分补上：
@@ -1837,10 +1888,13 @@ function hwAnalyze(strokes) {
   var W = Math.max(1, maxX - minX), H = Math.max(1, maxY - minY);
   function nx(x) { return (x - minX) / W; }
   function ny(y) { return (y - minY) / H; }
-  /* 圆圈/方框笔画：绕质心转角累计接近一整圈；急转弯多的是方框 */
-  var loop = null;
+  /* 圆圈/方框笔画：绕质心转角累计接近一整圈；急转弯多的是方框。
+     ㅇ 经常写得小、没闭合、带个小尾巴，门槛放宽：点数少、
+     缺口大、只绕大半圈也算圆圈候选，靠 round 分档而不是一刀切。
+     全部圈都记下（영/왕 初声收音两个圈），不只留最大的。 */
+  var loop = null, loops = [];
   strokes.forEach(function (st) {
-    if (st.length < 8) return;
+    if (st.length < 6) return;
     var sx = 1e9, sy = 1e9, ex = -1e9, ey = -1e9, cx = 0, cy = 0, path = 0, i;
     for (i = 0; i < st.length; i++) {
       cx += st[i][0]; cy += st[i][1];
@@ -1852,7 +1906,8 @@ function hwAnalyze(strokes) {
     }
     cx /= st.length; cy /= st.length;
     var w = ex - sx, h = ey - sy;
-    if (w < 0.14 * W || h < 0.14 * H || path < 1.12 * (w + h)) return;
+    if (w < 0.09 * W || h < 0.09 * H || path < 0.98 * (w + h)) return;
+    if (w > 2.6 * h || h > 2.6 * w) return; /* 拉得太扁的不是圈 */
     var sweep = 0;
     for (i = 1; i < st.length; i++) {
       var d = Math.atan2(st[i][1] - cy, st[i][0] - cx) -
@@ -1861,10 +1916,11 @@ function hwAnalyze(strokes) {
       while (d < -Math.PI) d += Math.PI * 2;
       sweep += d;
     }
-    if (Math.abs(sweep) < 4.0) return;
-    /* 起终点离太远的是 ㄷ 这类开口形，不是圈 */
+    if (Math.abs(sweep) < 3.1) return;
+    /* 起终点离太远的是 ㄷ 这类开口形，不是圈；ㅇ 没闭合时
+       缺口能到大半个圈径，放宽到 0.72，靠转角和急转弯兜底 */
     var gap = Math.hypot(st[st.length - 1][0] - st[0][0], st[st.length - 1][1] - st[0][1]);
-    if (gap > 0.52 * Math.hypot(w, h)) return;
+    if (gap > 0.72 * Math.hypot(w, h)) return;
     /* 按弧长重采样数急转弯：圆圈几乎没有，ㅁ/ㅂ 方框有 3-4 个 */
     var step = path / 24, acc = 0, dirs = [], prev = st[0];
     for (i = 1; i < st.length; i++) {
@@ -1880,17 +1936,20 @@ function hwAnalyze(strokes) {
       while (turn > Math.PI) turn = Math.abs(turn - Math.PI * 2);
       if (turn > 0.6) sharp++;
     }
-    var cand = { round: sharp <= 1, cx: nx((sx + ex) / 2), cy: ny((sy + ey) / 2),
-      top: ny(sy), right: nx(ex), area: w * h };
+    /* 手写圆圈常带 2 个小折角，sharp<=2 仍算圆；ㅁ/ㅂ 方框
+       3-4 个直角急转弯，靠这个分开 */
+    var cand = { round: sharp <= 2, sharp: sharp, cx: nx((sx + ex) / 2),
+      cy: ny((sy + ey) / 2), top: ny(sy), right: nx(ex), area: w * h };
+    loops.push(cand);
     if (!loop || cand.area > loop.area) loop = cand;
   });
-  if (loop) {
+  loops.forEach(function (lp) {
     var above = 0;
     all.forEach(function (pt) {
-      if (ny(pt[1]) < loop.top - 0.04 && nx(pt[0]) < loop.right + 0.06) above++;
+      if (ny(pt[1]) < lp.top - 0.04 && nx(pt[0]) < lp.right + 0.06) above++;
     });
-    loop.above = above / Math.max(1, all.length);
-  }
+    lp.above = above / Math.max(1, all.length);
+  });
   /* 竖笔/横笔连续段：手指采样点很密，先把同方向小段并成整段再判中声 */
   var verts = [], hors = [];
   strokes.forEach(function (st) {
@@ -2007,7 +2066,9 @@ function hwAnalyze(strokes) {
         /* 短横写得靠上也算（截图里 적 的短横在上部 1/8 处，
            以前 y<0.16 直接漏判成 ㅣ）；整根不能太长，
            免得把终声的上横误认成中声短横 */
-        if (s.len < 0.05 || s.len > 0.42 || s.y < 0.05 || s.y > 0.82) return;
+        /* y 上限 0.66：收音 ㅇ 的上弧、收音 ㄱ 的上横都在下部，
+           以前算进短横把 생 的 ㅐ 误判成 ㅔ（tickL 多一条） */
+        if (s.len < 0.05 || s.len > 0.42 || s.y < 0.05 || s.y > 0.66) return;
         var side = null;
         /* 近端离竖笔 0.36 以内都算贴着（悬空短横） */
         if (s.x1 > c.x - 0.3 && s.x1 < c.x + 0.22 && s.x2 > c.x + 0.08) side = c.tickR;
@@ -2097,8 +2158,12 @@ function hwAnalyze(strokes) {
     else if (topBar && rightVert && !leftVert) finalType = "g";
     else if (bottomBar && leftVert && !rightVert) finalType = "n";
   }
-  return { loop: loop, vowel: vowel, finalEvidence: finalEvidence,
-    finalType: finalType, strokeCount: strokes.length };
+  return { loop: loop, loops: loops, vowel: vowel,
+    clusters: clusters.map(function (c) {
+      return { x: c.x, len: c.len, tickR: c.tickR || [], tickL: c.tickL || [] };
+    }),
+    finalEvidence: finalEvidence, finalType: finalType,
+    strokeCount: strokes.length };
 }
 var HW_VOWEL_PEN = {
   a: { "ㅏ": 0, "ㅑ": .8, "ㅐ": 1, "ㅒ": 1.5, "ㅘ": .9, "ㅙ": 1.4, "ㅚ": 1.2, "ㅣ": 1.3 },
@@ -2123,21 +2188,42 @@ function hwFeaturePenalty(ch, feat) {
   var medial = syl ? syl.medial : (JUNGSEONG.indexOf(ch) >= 0 ? ch : "");
   var final = syl ? syl.final : "";
   var pen = 0, loop = feat.loop;
-  if (loop && loop.round) {
-    if (initial === "ㅇ") pen += loop.above > 0.16 ? 0.9 : -0.7;
-    else if (initial === "ㅎ") pen += loop.above > 0.1 ? -0.4 : 0.5;
-    else if (final === "ㅇ" && loop.cy > 0.6) pen += -0.3;
-    else pen += 2.4;
-  } else if (loop) {
-    if ("ㅁㅂㅃ".indexOf(initial) >= 0 && initial) pen += -0.4;
-    else if (initial === "ㅇ" || initial === "ㅎ") pen += 0.7;
-    else if (final === "ㅇ" && loop.cy > 0.6) pen += 0.7;
-    else pen += 1.6;
-  } else {
-    if (initial === "ㅇ") pen += 1.4;
-    else if (initial === "ㅎ") pen += 0.8;
-    if (final === "ㅇ") pen += 0.9;
+  /* ㅇ 位置分开判：初声 ㅇ 的圈在左上/上部（아/어/오/우/이），
+     收音 ㅇ 的圈在底部（영/왕/생），两个圈都出现时两边都给分；
+     只有一个底部圈时不拿它罚初声 ㅇ、也不奖励无 ㅇ 初声 */
+  var roundLoops = (feat.loops || []).filter(function (l) { return l.round; });
+  var squareLoops = (feat.loops || []).filter(function (l) { return !l.round; });
+  var topLoop = roundLoops.some(function (l) { return l.cy < 0.58; });
+  var bottomLoop = roundLoops.some(function (l) { return l.cy >= 0.52; });
+  var leftLoop = roundLoops.some(function (l) { return l.cx < 0.58 && l.cy < 0.68; });
+  if (initial === "ㅇ") {
+    if (topLoop || leftLoop) pen += -0.95;
+    else if (roundLoops.length) pen += -0.35;
+    else if (squareLoops.length) pen += 0.15;
+    else pen += 1.05;
+  } else if (initial === "ㅎ") {
+    var hLoop = roundLoops.filter(function (l) { return l.cy > 0.3; })[0];
+    if (hLoop) pen += hLoop.above > 0.08 ? -0.6 : -0.1;
+    else if (squareLoops.length) pen += 0.3;
+    else pen += 0.7;
+  } else if ("ㅁㅂㅃ".indexOf(initial) >= 0 && initial) {
+    if (squareLoops.length) pen += -0.45;
+    else if (topLoop) pen += 0.85;
+  } else if (topLoop && !(final === "ㅇ" && !leftLoop)) {
+    /* 上部有圆圈却不是 ㅇ/ㅎ 初声：压下去，但比以前轻，
+       写歪的 ㅁ/ㅂ 不至于把真字挤出候选 */
+    pen += 1.55;
   }
+  if (final === "ㅇ") {
+    if (bottomLoop) pen += roundLoops.length >= 2 && initial === "ㅇ" ? -1.0 : -0.85;
+    else if (roundLoops.length) pen += -0.2;
+    else if (squareLoops.length) pen += 0.35;
+    else pen += 0.8;
+  } else if (syl && bottomLoop && initial !== "ㅇ" && initial !== "ㅎ" &&
+      roundLoops.length >= 2) {
+    pen += 0.9; /* 底部多一个圈，收音多半是 ㅇ */
+  }
+  if (!syl && ch === "ㅇ") pen += roundLoops.length ? -0.5 : 0.6;
   if (feat.vowel) {
     if (medial) {
       var table = HW_VOWEL_PEN[feat.vowel] || {};
@@ -2164,23 +2250,10 @@ function hwFeaturePenalty(ch, feat) {
   else if (feat.strokeCount > range[1]) pen += Math.min(1.65, (feat.strokeCount - range[1]) * 0.55);
   return pen;
 }
-function recognizeHW() {
-  if (!HW.strokes.length) { HW.cands = []; return; }
-  var pts = hwStrokePoints(HW.strokes, 1);
-  if (pts.length < 4) { HW.cands = []; return; }
-  var norm = hwGridFromPoints(pts);
-  var ink = [];
-  for (var i = 0; i < norm.grid.length; i++) if (norm.grid[i]) ink.push(i);
-  if (ink.length < 3) { HW.cands = []; return; }
-  var userDist = hwDist(norm.grid);
-  var userComp = hwComponents(norm.grid);
-  var userOrient = hwStrokeOrient(HW.strokes);
-  var feat = hwAnalyze(HW.strokes);
-  var featPen = {};
-  var best = {};
-  /* 上下文：正在拼的这个词的音节给一点优先（像输入法联想），
-     下一个该写的音节优先更多；只是排序权重，写得完全不像
-     还是排不进来，不会把答案直接塞到第一位 */
+/* 手写上下文：复习/学习默写、听写、每课默写（中文默韩文）共用。
+   typed 先归一化再数音节，系统键盘分解式/字母式输入时
+   「下一个该写的音节」才对得上 */
+function hwContextNow() {
   var ctxSess = UI.session, ctxTask = ctxSess && ctxSess.queue[0];
   if (ctxTask && ctxTask.round === "spell") {
     HW.context = ctxTask.word.ko;
@@ -2188,9 +2261,30 @@ function recognizeHW() {
   } else if (UI.dict && UI.dict.items[UI.dict.idx]) {
     HW.context = UI.dict.items[UI.dict.idx].ko;
     HW.typed = UI.dict.spellInput || "";
+  } else if (UI.view === "write" && UI.write && UI.write.dir === "zhko" &&
+      UI.write.items[UI.write.focusIdx]) {
+    HW.context = UI.write.items[UI.write.focusIdx].ko;
+    HW.typed = UI.write.answers[UI.write.focusIdx] || "";
   }
-  var ctxWord = String(HW.context || "").replace(/\s/g, "");
-  var ctxNext = ctxWord.charAt(String(HW.typed || "").replace(/\s/g, "").length);
+  return {
+    word: String(HW.context || "").replace(/\s/g, ""),
+    typedLen: normalizeSpelling(HW.typed || "").length
+  };
+}
+/* 单个音节（或字母）识别：返回按分排序的 [{ch, score}] */
+function hwRecognizeStrokes(strokes, ctxWord, ctxNext) {
+  var pts = hwStrokePoints(strokes, 1);
+  if (pts.length < 4) return [];
+  var norm = hwGridFromPoints(pts);
+  var ink = [];
+  for (var i = 0; i < norm.grid.length; i++) if (norm.grid[i]) ink.push(i);
+  if (ink.length < 3) return [];
+  var userDist = hwDist(norm.grid);
+  var userComp = hwComponents(norm.grid);
+  var userOrient = hwStrokeOrient(strokes);
+  var feat = hwAnalyze(strokes);
+  var featPen = {};
+  var best = {};
   buildHWTemplates().forEach(function (t) {
     var sum = 0, j;
     for (j = 0; j < ink.length; j++) sum += t.dist[ink[j]];
@@ -2201,6 +2295,9 @@ function recognizeHW() {
     var orientDiff = 0;
     for (j = 0; j < 4; j++) orientDiff += Math.abs(userOrient[j] - t.orient[j]);
     if (featPen[t.ch] === undefined) featPen[t.ch] = hwFeaturePenalty(t.ch, feat);
+    /* 上下文：正在拼的这个词的音节给一点优先（像输入法联想），
+       下一个该写的音节优先更多；只是排序权重，写得完全不像
+       还是排不进来，不会把答案直接塞到第一位 */
     var score = fwd + 1.15 * back
       + Math.abs(Math.log(norm.aspect / t.aspect)) * 1.6
       + Math.abs(Math.log(ink.length / t.ink.length)) * 0.9
@@ -2210,14 +2307,232 @@ function recognizeHW() {
       - (t.ch === ctxNext ? 0.55 : ctxWord.indexOf(t.ch) >= 0 ? 0.25 : 0);
     if (best[t.ch] === undefined || score < best[t.ch]) best[t.ch] = score;
   });
-  HW.cands = Object.keys(best).sort(function (a, b) { return best[a] - best[b]; }).slice(0, 8);
+  return Object.keys(best).map(function (ch) {
+    return { ch: ch, score: best[ch] };
+  }).sort(function (a, b) { return a.score - b.score; });
+}
+/* 多音节分段：整词一排写在板上时，先按横向投影空白找音节
+   分界（音节之间通常留缝），找不到缝再按笔画顺序找
+   「新笔画整体跳到已写区域右边」的位置。分不出来就整块
+   按一个音节认，不硬拆。 */
+function hwSegmentStrokes(strokes) {
+  var minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+  var boxes = strokes.map(function (st) {
+    var b = { minX: 1e9, minY: 1e9, maxX: -1e9, maxY: -1e9, cx: 0 };
+    st.forEach(function (pt) {
+      if (pt[0] < b.minX) b.minX = pt[0];
+      if (pt[0] > b.maxX) b.maxX = pt[0];
+      if (pt[1] < b.minY) b.minY = pt[1];
+      if (pt[1] > b.maxY) b.maxY = pt[1];
+    });
+    b.cx = (b.minX + b.maxX) / 2;
+    if (b.minX < minX) minX = b.minX;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxY > maxY) maxY = b.maxY;
+    return b;
+  });
+  var W = maxX - minX, H = Math.max(1, maxY - minY);
+  if (strokes.length < 4 || W < 1.35 * H) return [strokes];
+  function splitAt(cutX, list) {
+    var left = [], right = [];
+    list.forEach(function (st, i) {
+      (boxes[strokes.indexOf(st)].cx < cutX ? left : right).push(st);
+    });
+    return [left, right];
+  }
+  function segWidth(list) {
+    var a = 1e9, b = -1e9;
+    list.forEach(function (st) {
+      var bx = boxes[strokes.indexOf(st)];
+      if (bx.minX < a) a = bx.minX;
+      if (bx.maxX > b) b = bx.maxX;
+    });
+    return b - a;
+  }
+  function trySplit(list, depth) {
+    if (depth >= 5 || list.length < 4) return [list];
+    var pts = hwStrokePoints(list, 1);
+    var a = 1e9, b = -1e9;
+    pts.forEach(function (pt) {
+      if (pt[0] < a) a = pt[0];
+      if (pt[0] > b) b = pt[0];
+    });
+    if (b - a < 1.35 * H) return [list];
+    /* 投影空白：找最宽的竖直空白带，两边都得够一个音节宽 */
+    var binW = Math.max(3, H / 48);
+    var nb = Math.ceil((b - a) / binW) + 1;
+    var col = new Array(nb).fill(0);
+    pts.forEach(function (pt) {
+      col[Math.min(nb - 1, Math.floor((pt[0] - a) / binW))]++;
+    });
+    var bestGap = null, runStart = -1;
+    for (var i = 0; i <= nb; i++) {
+      if (i < nb && col[i] === 0) { if (runStart < 0) runStart = i; }
+      else if (runStart >= 0) {
+        var gapW = (i - runStart) * binW;
+        var cut = a + (runStart + i) / 2 * binW;
+        if (runStart > 0 && i < nb && gapW >= Math.max(9, 0.13 * H) &&
+            cut - a >= 0.38 * H && b - cut >= 0.38 * H &&
+            (!bestGap || gapW > bestGap.gapW)) {
+          bestGap = { cut: cut, gapW: gapW };
+        }
+        runStart = -1;
+      }
+    }
+    var parts = null;
+    if (bestGap) parts = splitAt(bestGap.cut, list);
+    else {
+      /* 没缝：按笔画顺序，找新音节起笔跳到右边的位置 */
+      var segMaxX = -1e9, segMinX = 1e9, bestAt = -1, bestJump = 0;
+      for (var k = 0; k < list.length; k++) {
+        var bx = boxes[strokes.indexOf(list[k])];
+        if (k >= 2 && k <= list.length - 2 &&
+            segMaxX - segMinX >= 0.42 * H && segMaxX - segMinX <= 1.45 * H &&
+            bx.minX > segMaxX - 0.06 * H) {
+          var jump = bx.minX - segMaxX;
+          if (jump > bestJump) { bestJump = jump; bestAt = k; }
+        }
+        if (bx.maxX > segMaxX) segMaxX = bx.maxX;
+        if (bx.minX < segMinX) segMinX = bx.minX;
+      }
+      if (bestAt > 0) parts = [list.slice(0, bestAt), list.slice(bestAt)];
+    }
+    if (!parts || parts[0].length < 2 || parts[1].length < 2 ||
+        segWidth(parts[0]) < 0.3 * H || segWidth(parts[1]) < 0.3 * H) {
+      return [list];
+    }
+    return trySplit(parts[0], depth + 1).concat(trySplit(parts[1], depth + 1));
+  }
+  /* 笔画顺序 DP 分段（主路）：音节都是一个写完再写下一个，
+     分段 = 连续笔画组。每段宽应接近一个音节宽（~0.92H）、
+     段间不重叠、中心逐段右移；投影空白法会把 ㅘ 这类宽中声
+     的内部空白误当音节分界（전화번호 的 화 被切走右半），
+     DP 按整段形状打分避开。DP 分不出来再退回投影法。 */
+  function dpSegment() {
+    var n = strokes.length;
+    var estK = Math.round(W / (0.92 * H));
+    if (estK < 2 || estK > 6) return null;
+    function segBox(a, b) {
+      var bx = { minX: 1e9, maxX: -1e9, minY: 1e9, maxY: -1e9 };
+      for (var i = a; i < b; i++) {
+        if (boxes[i].minX < bx.minX) bx.minX = boxes[i].minX;
+        if (boxes[i].maxX > bx.maxX) bx.maxX = boxes[i].maxX;
+        if (boxes[i].minY < bx.minY) bx.minY = boxes[i].minY;
+        if (boxes[i].maxY > bx.maxY) bx.maxY = boxes[i].maxY;
+      }
+      bx.w = bx.maxX - bx.minX;
+      bx.h = bx.maxY - bx.minY;
+      bx.cx = (bx.minX + bx.maxX) / 2;
+      return bx;
+    }
+    var best = null;
+    [estK, estK - 1, estK + 1].forEach(function (k) {
+      if (k < 2 || k > 6) return;
+      /* dp[i][j] = 前 i 笔分 j 段的最小代价 */
+      var dp = [], from = [];
+      for (var i = 0; i <= n; i++) { dp.push(new Array(k + 1).fill(Infinity)); from.push(new Array(k + 1).fill(-1)); }
+      dp[0][0] = 0;
+      for (var j = 1; j <= k; j++) {
+        for (var end = j * 2; end <= n - (k - j) * 2; end++) {
+          for (var start = (j - 1) * 2; start <= end - 2; start++) {
+            if (!isFinite(dp[start][j - 1])) continue;
+            if (end - start > 10) continue;
+            var bx = segBox(start, end);
+            if (bx.w < 0.32 * H || bx.w > 1.55 * H || bx.h < 0.32 * H) continue;
+            var cost = Math.abs(bx.w - 0.92 * H) / H * 1.1;
+            if (start > 0) {
+              var prev = segBox(from[start][j - 1] >= 0 ? from[start][j - 1] : 0, start);
+              var gap = bx.minX - prev.maxX;
+              if (gap < -0.12 * H) cost += (-gap / H) * 2.2;
+              else cost -= Math.min(Math.max(gap, 0), 0.3 * H) / H * 0.6;
+              if (bx.cx < prev.cx + 0.32 * H) cost += 1.6;
+            }
+            if (dp[start][j - 1] + cost < dp[end][j]) {
+              dp[end][j] = dp[start][j - 1] + cost;
+              from[end][j] = start;
+            }
+          }
+        }
+      }
+      if (!isFinite(dp[n][k])) return;
+      var avg = dp[n][k] / k;
+      if (best && avg >= best.avg) return;
+      var cuts = [], at = n;
+      for (var jj = k; jj >= 1; jj--) { cuts.unshift(from[at][jj]); at = from[at][jj]; }
+      cuts.push(n);
+      var parts = [];
+      for (var c = 0; c < k; c++) parts.push(strokes.slice(cuts[c], cuts[c + 1]));
+      best = { avg: avg, parts: parts };
+    });
+    return best && best.avg < 0.85 ? best.parts : null;
+  }
+  var dpSegs = dpSegment();
+  if (dpSegs) return dpSegs;
+  var segs = trySplit(strokes, 0);
+  return segs.length > 1 ? segs : [strokes];
+}
+function recognizeHW() {
+  if (!HW.strokes.length) { HW.cands = []; HW.segments = 1; return; }
+  var ctx = hwContextNow();
+  ensureHWChars(ctx.word);
+  var segs = hwSegmentStrokes(HW.strokes);
+  HW.segments = segs.length;
+  if (segs.length === 1) {
+    var ranked = hwRecognizeStrokes(HW.strokes, ctx.word,
+      ctx.word.charAt(ctx.typedLen));
+    HW.cands = ranked.slice(0, 8).map(function (r) { return r.ch; });
+    return;
+  }
+  /* 多音节：逐段识别（每段对上正在拼的词的对应音节），
+     候选给整词组合——每段第一名拼一个，另加逐段换第二/
+     第三名的组合，按总分排，点一个整词填入 */
+  var perSeg = segs.map(function (seg, i) {
+    return hwRecognizeStrokes(seg, ctx.word,
+      ctx.word.charAt(ctx.typedLen + i)).slice(0, 4);
+  });
+  if (perSeg.some(function (r) { return !r.length; })) {
+    var fallback = hwRecognizeStrokes(HW.strokes, ctx.word,
+      ctx.word.charAt(ctx.typedLen));
+    HW.segments = 1;
+    HW.cands = fallback.slice(0, 8).map(function (r) { return r.ch; });
+    return;
+  }
+  var combos = [];
+  function addCombo(picks) {
+    var text = picks.map(function (r) { return r.ch; }).join("");
+    var score = picks.reduce(function (n, r) { return n + r.score; }, 0);
+    /* 拼出来正好是正在拼的词的下一段，额外优先一点 */
+    if (ctx.word.slice(ctx.typedLen, ctx.typedLen + text.length) === text) {
+      score -= 0.8;
+    }
+    if (!combos.some(function (c) { return c.text === text; })) {
+      combos.push({ text: text, score: score });
+    }
+  }
+  var base = perSeg.map(function (r) { return r[0]; });
+  addCombo(base);
+  perSeg.forEach(function (ranked, i) {
+    ranked.slice(1).forEach(function (alt) {
+      var picks = base.slice();
+      picks[i] = alt;
+      addCombo(picks);
+    });
+  });
+  combos.sort(function (a, b) { return a.score - b.score; });
+  HW.cands = combos.slice(0, 6).map(function (c) { return c.text; });
 }
 function hwCandsHTML() {
   if (!HW.cands.length) {
-    return '<span class="hw-hint">在下面写一个音节或字母，停笔后点候选填入</span>';
+    return '<span class="hw-hint">在下面写一个音节或字母，停笔后点候选填入；' +
+      '整词也可以一排写完，会按音节分段识别</span>';
   }
-  return HW.cands.map(function (c, i) {
+  var segNote = HW.segments > 1
+    ? '<span class="hw-seg">已按 ' + HW.segments + ' 个音节分段，点候选整词填入</span>'
+    : "";
+  return segNote + HW.cands.map(function (c, i) {
     return '<button type="button" class="hw-cand' + (i === 0 ? " best" : "") +
+      (c.length > 1 ? " multi" : "") +
       '" aria-label="填入 ' + esc(c) + '" data-action="hw-pick" data-ch="' + esc(c) + '">' + esc(c) + "</button>";
   }).join("");
 }
@@ -2576,7 +2891,7 @@ var DEFAULT_SETTINGS = { dailyNew: 20, dailyOrder: "normal", autoPlay: true, spe
   /* 背景音乐：开关 / 当前曲目（内置 id 或 imported:<本地id>）/ 响度 0-1 /
      播放模式 loop 单曲循环、natural 自然切换（播完自动下一首） */
   bgmOn: true, bgmTrack: "gymnopedie", bgmVolume: 0.22, bgmMode: "natural", bgmVolTuned: false };
-function emptyState() { return { progress: {}, studyDays: {}, phraseFavs: [], coins: freshCoins(0), avatars: freshAvatars(), dictation: {}, writeStats: {}, settings: Object.assign({}, DEFAULT_SETTINGS, { bgmVolTuned: true }) }; }
+function emptyState() { return { progress: {}, studyDays: {}, phraseFavs: [], coins: freshCoins(0), avatars: freshAvatars(), dictation: {}, writeStats: {}, tenPending: [], settings: Object.assign({}, DEFAULT_SETTINGS, { bgmVolTuned: true }) }; }
 /* 听写统计：每课 {done 答题数, correct 答对数, rounds 完成轮数, bestPct 最好一轮正确率} */
 function sanitizeDictation(raw) {
   var out = {};
@@ -2639,6 +2954,16 @@ function sanitizeState(raw) {
   s.avatars = sanitizeAvatars(raw.avatars);
   s.dictation = sanitizeDictation(raw.dictation);
   s.writeStats = sanitizeWriteStats(raw.writeStats);
+  /* 每学满十个新词弹窗默写：还没凑满十个的新词 id 攒在这里，
+     凑满弹过一次就从队列里拿掉，刷新/重进不会重复弹同一批 */
+  if (Array.isArray(raw.tenPending)) {
+    var tenSeen = {};
+    s.tenPending = raw.tenPending.filter(function (id) {
+      if (typeof id !== "string" || tenSeen[id]) return false;
+      tenSeen[id] = 1;
+      return true;
+    }).slice(-50);
+  }
   if (Array.isArray(raw.phraseFavs)) {
     s.phraseFavs = raw.phraseFavs.filter(function (k) { return typeof k === "string"; });
     s.phraseFavs = s.phraseFavs.map(function (k) {
@@ -2798,6 +3123,8 @@ function completeWord(word, mistakes, mastered, mode) {
     grantCoins(COIN_CHECKIN, "checkin", "每日签到");
   }
   if (!wasLearned) {
+    if (!Array.isArray(DB.tenPending)) DB.tenPending = [];
+    if (DB.tenPending.indexOf(word.id) < 0) DB.tenPending.push(word.id);
     coins.learnedTotal++;
     var milestone = Math.floor(coins.learnedTotal / 10);
     if (milestone > coins.milestonesPaid) {
@@ -2917,15 +3244,16 @@ function settings() { return DB.settings; }
    单文件都小于 20MiB；APK 内 assets 同步同一套文件离线可用）。
    这样还停在旧页面（内嵌旧版本号）的用户会看到提示条，点刷新
    拿到内嵌新版本号的页面后提示条自动消失；若忘了改这里，
-   刷新后还会再弹提示条。本版内嵌 1.30，
-   发版时 version.json 与 APK 版本号同步改成 1.30（versionCode 31，
-   上一版是 1.29 / versionCode 30）。
+   刷新后还会再弹提示条。本版内嵌 1.32，
+   发版时 version.json 与 APK 版本号同步改成 1.32（versionCode 33，
+   上一版是 1.31 / versionCode 32，下载走国内静态分片
+   download/v132/，云端代理地址不变）。
    ★ 发版时同步改 UPDATE_NOTICE_ITEMS ★：把本次更新说明写进下面
    的常量（和 WEB_VERSION 一起改），并在 UPDATE_HISTORY 最前面
    加一条新版记录；用户更新后第一次打开主页，会先弹出只讲
    当前版的「更新公告 vX」，点「知道了」后记住已看版本，
    同一版本不再弹；设置「更新公告」一栏点开可看历代更新。 */
-var WEB_VERSION = "1.31";
+var WEB_VERSION = "1.32";
 /* 本次公告说明：随 WEB_VERSION 一起改。
    搬站奖励还没领的照常领：登录自动到账，弹窗下方奖励卡
    （见 moveRewardCardHTML）显示到账状态。
@@ -2944,14 +3272,20 @@ var WEB_VERSION = "1.31";
    交卷判分 + 错题回顾 + 每课每方向成绩 DB.writeStats，写一半
    刷新靠会话快照恢复）；听写同样只用 PDF 单词。 */
 var UPDATE_NOTICE_ITEMS = [
-  "下载搬回国内了：安装包改放在我们自己的网站 hanyu.qcxz.cn 上下载，不用再跳国外网站，下载页点开就能下，进度条照常显示，下完自动保存。",
-  "App 里点「应用内更新」也走国内下载了，在 App 里就能下好安装，不用跳浏览器。学习内容和上一版一样，主页保持干净。"
+  "修复复习默写串答：默写到第二个词打字时，第一个词的答案不会再莫名其妙复制回来。每一题的输入框都隔离开了，交卷换题时会把上一题的输入彻底清掉，系统韩语键盘的残留也不会带进下一题。",
+  "每学满十个新词，会弹出「恭喜您学习了十个单词，是否默写这十个单词」：点「默写这十个单词」就默刚学的这十个，点「稍后」继续学下一组。同一批十个只弹一次，不会反复弹。",
+  "手写识别优化：整词多个音节可以一排写在手写板上，会自动按音节分段识别，候选直接给整词；ㅇ 重点修了——圆圈写得小、没闭合、写歪都能认，初声 ㅇ（아/어/오/우/이）和收音 ㅇ（영/왕/생）分开判断，候选会排在前面。",
+  "默写界面新增手写输入：每课默写「中文 → 韩文」时，底部点「手写输入」打开手写板，点默写纸上任意一题就手写哪一题，候选点一下填进那一题；复习第三关默写同样可以手写。"
 ];
 /* 历代更新（新到旧）：设置「更新公告」点开看这个列表；
    发版时在最前面加一条，当前版那条直接用上面的
    UPDATE_NOTICE_ITEMS，保证主页弹窗和列表里写的一致。 */
 var UPDATE_HISTORY = [
-  { version: "1.31", items: UPDATE_NOTICE_ITEMS },
+  { version: "1.32", items: UPDATE_NOTICE_ITEMS },
+  { version: "1.31", items: [
+  "下载搬回国内了：安装包改放在我们自己的网站 hanyu.qcxz.cn 上下载，不用再跳国外网站，下载页点开就能下，进度条照常显示，下完自动保存。",
+  "App 里点「应用内更新」也走国内下载了，在 App 里就能下好安装，不用跳浏览器。学习内容和上一版一样，主页保持干净。"
+] },
   { version: "1.30", items: [
   "主页清理干净了：之前占在主页上的横幅和「下载离线版」按钮都拿掉了，主页只留签到、洛币、日常学习、每课学习和复习，打开就是干净的。",
   "App 里设置也清爽了：下载离线版、iPhone 添加到主屏幕这些网页版才用的栏，在 App 里不再显示；课卡上的字也不会再溢出来。"
@@ -3988,7 +4322,8 @@ function startDictation(lesson) {
   UI.dict = {
     lesson: lesson, items: items, idx: 0, correct: 0, wrong: [],
     phase: "answer", lastOk: null, gaveUp: false, finished: false,
-    spellInput: "", koShift: false, hwMode: false, showKoKeyboard: true
+    spellInput: "", koShift: false, hwMode: false, showKoKeyboard: true,
+    spellKey: 1, prevSpellAnswer: "", spellFresh: true
   };
   UI.view = "dictation";
   render();
@@ -4005,6 +4340,8 @@ function submitDictation(gaveUp) {
   if (!gaveUp && !d.spellInput.trim()) { notice("先把听到的韩语写下来，再交卷。"); return; }
   var ok = !gaveUp &&
     normalizeSpelling(d.spellInput) === normalizeSpelling(item.ko);
+  d.prevSpellAnswer = d.spellInput || "";
+  releaseSpellInput(d);
   d.lastOk = ok;
   d.gaveUp = !!gaveUp;
   d.phase = "reveal";
@@ -4036,6 +4373,8 @@ function nextDictation() {
   d.lastOk = null;
   d.gaveUp = false;
   d.spellInput = "";
+  d.spellKey = (d.spellKey || 0) + 1;
+  d.spellFresh = true;
   clearHW();
   render();
   speakKorean(dictCurrent().ko, settings().rate);
@@ -4115,7 +4454,8 @@ function dictationHTML() {
     '<button type="button" class="pill pill-glass" data-action="dict-slow">慢速播放</button></div>';
   if (d.phase === "answer") {
     html += '<form id="dict-form" style="margin-top:1.25rem">' +
-      '<input id="spell-input" class="spell-input" aria-label="写下听到的韩语" value="' +
+      '<input id="spell-input" class="spell-input" name="spell-q' + (d.spellKey || 0) +
+      '" data-spell-key="' + (d.spellKey || 0) + '" aria-label="写下听到的韩语" value="' +
       esc(d.spellInput) + '" placeholder="写下听到的韩语" lang="ko" enterkeyhint="done" ' +
       'autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"' +
       (d.hwMode ? ' inputmode="none"' : "") + " /></form>" +
@@ -4270,7 +4610,7 @@ function startWrite(lesson, dir, order) {
     items: words, answers: words.map(function () { return ""; }),
     graded: false, results: null, correct: 0,
     confirmBlank: false, showWrongOnly: false,
-    koShift: false, showKb: false, focusIdx: 0
+    koShift: false, showKb: false, hwMode: false, focusIdx: 0
   };
   UI.writeDir = UI.write.dir;
   UI.writeOrder = UI.write.order;
@@ -4364,6 +4704,8 @@ function gradeWrite() {
   wr.correct = wr.results.filter(Boolean).length;
   wr.graded = true;
   wr.showKb = false;
+  wr.hwMode = false;
+  clearHW();
   var pct = Math.round(wr.correct / wr.items.length * 100);
   var st = writeStats(wr.lesson, wr.dir);
   st.done += wr.items.length;
@@ -4455,17 +4797,19 @@ function writeHTML() {
         (wr.answers[i].trim() ? "" : "（没写）") + "</span>";
     }
     return '<div class="write-row' +
-      (wr.graded ? (wr.results[i] ? " is-ok" : " is-bad") : "") + '">' +
+      (wr.graded ? (wr.results[i] ? " is-ok" : " is-bad") : "") +
+      (!wr.graded && wr.hwMode && wr.focusIdx === i ? " hw-target" : "") +
+      '" data-row-idx="' + i + '">' +
       '<span class="write-idx">' + (i + 1) + "</span>" +
       promptHTML +
       '<span class="write-pos">' + esc(WRITE_POS_SHORT[w.pos] || w.pos) + "</span>" +
       '<span class="write-cell">' +
-      '<input class="write-input" data-idx="' + i + '" value="' + esc(wr.answers[i]) +
+      '<input class="write-input" name="write-q' + i + '" data-idx="' + i + '" value="' + esc(wr.answers[i]) +
       '" aria-label="第' + (i + 1) + "题，" + esc(prompt) + "，" +
       (wr.dir === "kozh" ? "写中文意思" : "写韩文") + '"' +
       (wr.dir === "zhko" ? ' lang="ko"' : "") +
       ' enterkeyhint="next" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"' +
-      (wr.dir === "zhko" && wr.showKb && !wr.graded ? ' inputmode="none"' : "") +
+      (wr.dir === "zhko" && (wr.showKb || wr.hwMode) && !wr.graded ? ' inputmode="none"' : "") +
       (wr.graded ? " disabled" : "") + " />" +
       mark + correctHTML + "</span></div>";
   });
@@ -4508,11 +4852,21 @@ function writeHTML() {
       (wr.dir === "zhko"
         ? '<button type="button" class="pill pill-glass" aria-pressed="' + !!wr.showKb +
           '" data-action="write-kb">' + icon("keyboard", 16) +
-          (wr.showKb ? "收起韩语键盘" : "韩语键盘") + "</button>"
+          (wr.showKb ? "收起韩语键盘" : "韩语键盘") + "</button>" +
+          '<button type="button" class="pill pill-glass" aria-pressed="' + !!wr.hwMode +
+          '" data-action="write-hw">' + icon("pen", 16) +
+          (wr.hwMode ? "收起手写板" : "手写输入") + "</button>"
         : "") +
       '<button type="button" class="pill pill-accent write-submit" data-action="write-submit">' +
       (wr.confirmBlank ? "空着的算错，交卷判分" : "交卷") + "</button></div>";
-    if (wr.dir === "zhko" && wr.showKb) html += koreanKeyboardHTML();
+    if (wr.dir === "zhko" && wr.hwMode) {
+      var hwWord = wr.items[wr.focusIdx];
+      html += '<p class="write-hw-label" id="write-hw-label">手写第 ' +
+        (wr.focusIdx + 1) + " 题「" + esc(hwWord ? hwWord.meaning : "") +
+        "」" + (wr.answers[wr.focusIdx]
+          ? "，已写：" + esc(wr.answers[wr.focusIdx]) : "") +
+        "（点默写纸上任意一题可换题）</p>" + handwritingHTML();
+    } else if (wr.dir === "zhko" && wr.showKb) html += koreanKeyboardHTML();
   } else {
     html += '<div class="write-bar-row">' +
       (wrongCount > 0
@@ -4861,7 +5215,7 @@ function settingsHTML() {
     toggleRow("自动发音", "每个词出现时自动播放韩语发音", "autoPlay") +
     toggleRow("答题音效", "答对风铃声、答错低音提示", "soundFx") +
     toggleRow("答错震动", "答错、拼错、听写错时手机震一下提醒（安卓可用，iPhone 网页版不支持震动）", "vibrateOnWrong") +
-    toggleRow("拼写练习", "每学满20个词弹出拼写界面；复习第三关默写（十个一组，全对奖励30洛币）", "spellingEnabled") +
+    toggleRow("拼写练习", "每学满十个新词弹出「恭喜您学习了十个单词，是否默写这十个单词」；复习第三关默写（十个一组，全对奖励30洛币）", "spellingEnabled") +
     "</section>";
   html += bgmSettingsHTML();
   html += '<section style="margin-top:2rem"><h2 class="set-h">复习节奏（遗忘曲线）</h2><div style="margin-top:.5rem">' +
@@ -7223,6 +7577,10 @@ function startSession(words, mode, opts) {
        自动整理成一组默写 dictGroup；dictRewardedKeys 防撤销重复领奖 */
     dictPool: [], dictGroup: null, dictRewardedKeys: {},
     spellInput: "", spellState: "idle", spellMine: "", hintLevel: 0,
+    /* 输入框隔离：每题一个 spellKey，输入框 name/data-key 跟着换；
+       prevSpellAnswer + spellFresh 防系统韩语键盘把上一题答案
+       组合残留带进下一题（见 input 事件里的剥离） */
+    spellKey: 1, prevSpellAnswer: "", spellFresh: true,
     tileMode: false, showKoKeyboard: true, koShift: false, hwMode: false,
     tiles: [], built: [], history: [], sent: {},
     options: [], optionsKey: "", autoplayKey: "", detailTab: "collocation",
@@ -7263,10 +7621,27 @@ function snapshot() {
 }
 function resetAnswerState() {
   var s = sess();
+  /* 换题先把旧输入框清空并失焦，结束系统键盘的组合状态，
+     免得上一题答案被输入法带进下一题（复习默写串答） */
+  releaseSpellInput(s);
+  s.prevSpellAnswer = s.spellMine || s.spellInput || "";
+  s.spellKey = (s.spellKey || 0) + 1;
+  s.spellFresh = true;
   s.phase = "answer"; s.picked = null; s.lastCorrect = false; s.flipped = {};
   s.showMore = false; s.judgeChoice = null; s.spellInput = ""; s.spellState = "idle"; s.spellMine = "";
   s.hintLevel = 0; s.built = []; s.koShift = false; s.detailTab = "collocation";
   clearHW();
+}
+/* 交卷/换题时释放输入框：先收实值，再清空+失焦断开输入法组合。
+   只清 DOM 不动状态，判题用的 spellInput/spellMine 不受影响。 */
+function releaseSpellInput(target) {
+  var input = document.getElementById("spell-input");
+  if (!input) return;
+  if (target && input.dataset.spellKey &&
+      Number(input.dataset.spellKey) !== (target.spellKey || 0)) return;
+  try { input.value = ""; } catch (e) {}
+  try { input.blur(); } catch (e) {}
+  if (typeof spellComposing !== "undefined") spellComposing = false;
 }
 function addMistake(id) { var s = sess(); s.mistakes[id] = (s.mistakes[id] || 0) + 1; }
 function lightDot(word, round, task) {
@@ -7600,6 +7975,7 @@ function submitSpell() {
   var answer = s.tileMode ? s.built.join("") : s.spellInput;
   if (!answer.trim()) return;
   s.spellMine = answer;
+  releaseSpellInput(s);
   snapshot();
   if (normalizeSpelling(answer) === normalizeSpelling(word.ko)) {
     if (s.hintLevel >= word.ko.replace(/\s/g, "").length) {
@@ -7626,6 +8002,7 @@ function giveUpSpell() {
   if (!task || s.phase !== "answer") return;
   if (!s.tileMode) syncSpellInputFromDOM(s);
   s.spellMine = s.tileMode ? s.built.join("") : s.spellInput;
+  releaseSpellInput(s);
   snapshot();
   addMistake(task.word.id);
   if (task.dict && s.dictGroup) s.dictGroup.clean = false;
@@ -7647,12 +8024,23 @@ function spellHint() {
 function exitSession() {
   var s = sess();
   stopSpeaking();
+  releaseSpellInput(s);
   UI.session = null;
+  var gain = takeCoinPending();
+  /* 中途退出时刚好学满十个，也弹一次默写邀请，不攒着丢掉 */
+  var tenWords = s && s.mode === "learn" && !s.fromCheckpoint
+    ? takeTenDictation() : null;
+  if (tenWords) {
+    UI.learnPlan = null;
+    UI.spellCheckpoint = { words: tenWords, todayLearned: todayNewDone(),
+      hasNext: false, coinGain: gain, ten: true };
+    render();
+    return;
+  }
   if (s && !s.fromSettlement && !s.fromCheckpoint) {
     UI.learnPlan = null;
     UI.spellCheckpoint = null;
   }
-  var gain = takeCoinPending();
   render();
   if (gain.length) notice(coinGainNotice(gain));
 }
@@ -7710,7 +8098,13 @@ function saveSessionSnapshot() {
     };
     if (s) {
       var inputEl = document.getElementById("spell-input");
-      if (inputEl) s.spellInput = inputEl.value;
+      /* 只在答题阶段、且是当前题输入框时才收实值；揭晓/答对
+         阶段旧框的值不能把已清空的新题 spellInput 写回去 */
+      if (inputEl && s.phase === "answer" &&
+          (!inputEl.dataset.spellKey ||
+           Number(inputEl.dataset.spellKey) === (s.spellKey || 0))) {
+        s.spellInput = inputEl.value;
+      }
       snap.session = {
         mode: s.mode,
         wordIds: s.words.map(function (w) { return w.id; }),
@@ -7726,6 +8120,7 @@ function saveSessionSnapshot() {
         dictGroup: s.dictGroup || null,
         dictRewardedKeys: s.dictRewardedKeys || {},
         spellInput: s.spellInput, spellState: s.spellState, spellMine: s.spellMine || "", hintLevel: s.hintLevel,
+        spellKey: s.spellKey || 1, prevSpellAnswer: s.prevSpellAnswer || "",
         tileMode: s.tileMode, showKoKeyboard: s.showKoKeyboard, koShift: s.koShift, hwMode: !!s.hwMode,
         tiles: s.tiles, built: s.built, sent: s.sent,
         options: (s.options || []).map(function (w) { return w.id; }),
@@ -7755,7 +8150,7 @@ function saveSessionSnapshot() {
       snap.spellCheckpoint = {
         words: UI.spellCheckpoint.words.map(function (w) { return w.id; }),
         todayLearned: UI.spellCheckpoint.todayLearned, hasNext: UI.spellCheckpoint.hasNext,
-        coinGain: UI.spellCheckpoint.coinGain || []
+        coinGain: UI.spellCheckpoint.coinGain || [], ten: !!UI.spellCheckpoint.ten
       };
     }
     if (UI.settlement) {
@@ -7779,7 +8174,8 @@ function saveSessionSnapshot() {
         graded: !!UI.write.graded,
         results: UI.write.results ? UI.write.results.slice() : null,
         correct: UI.write.correct | 0,
-        showWrongOnly: !!UI.write.showWrongOnly
+        showWrongOnly: !!UI.write.showWrongOnly,
+        hwMode: !!UI.write.hwMode, focusIdx: UI.write.focusIdx | 0
       };
     }
     snap.writeDir = UI.writeDir;
@@ -7827,7 +8223,10 @@ function restoreSessionSnapshot() {
           ? snap.write.results.map(Boolean) : null,
         correct: snap.write.correct | 0,
         confirmBlank: false, showWrongOnly: !!snap.write.showWrongOnly,
-        koShift: false, showKb: false, focusIdx: 0
+        hwMode: !!snap.write.hwMode && snap.write.dir !== "kozh",
+        focusIdx: Math.min(Math.max(0, snap.write.focusIdx | 0),
+          Math.max(0, writeItems.length - 1)),
+        koShift: false, showKb: false
       };
       if (UI.write.graded && !UI.write.results) UI.write.graded = false;
     }
@@ -7862,7 +8261,8 @@ function restoreSessionSnapshot() {
       UI.spellCheckpoint = {
         words: cpWords, todayLearned: snap.spellCheckpoint.todayLearned | 0,
         hasNext: !!snap.spellCheckpoint.hasNext,
-        coinGain: sanitizeCoinGain(snap.spellCheckpoint.coinGain)
+        coinGain: sanitizeCoinGain(snap.spellCheckpoint.coinGain),
+        ten: !!snap.spellCheckpoint.ten
       };
     }
   }
@@ -7934,6 +8334,9 @@ function restoreSessionSnapshot() {
       : null,
     dictRewardedKeys: plainObj(o.dictRewardedKeys),
     spellInput: typeof o.spellInput === "string" ? o.spellInput : "",
+    spellKey: (o.spellKey | 0) || 1,
+    prevSpellAnswer: typeof o.prevSpellAnswer === "string" ? o.prevSpellAnswer : "",
+    spellFresh: false,
     spellState: typeof o.spellState === "string" ? o.spellState : "idle",
     spellMine: typeof o.spellMine === "string" ? o.spellMine : "",
     hintLevel: o.hintLevel | 0,
@@ -8074,6 +8477,21 @@ function continueLearn(hasNext) {
     render();
   }
 }
+/* 每学满十个新词：DB.tenPending 凑满 10 个就弹一次
+   「恭喜您学习了十个单词，是否默写这十个单词」，选默写进
+   拼写会话（看释义听发音默这十个，手写/键盘都能用），
+   选稍后继续下一组/回首页。弹过的十个立刻从队列移除并
+   落盘，刷新、重进、撤销都不会重复弹同一批。 */
+function takeTenDictation() {
+  if (settings().spellingEnabled === false) return null;
+  if (!Array.isArray(DB.tenPending) || DB.tenPending.length < 10) return null;
+  var ids = DB.tenPending.slice(0, 10);
+  var words = ids.map(function (id) { return WORD_BY_ID[id]; }).filter(Boolean);
+  DB.tenPending = DB.tenPending.slice(10);
+  persist();
+  flushPersist();
+  return words.length >= 2 ? words : null;
+}
 function onSessionFinish(results) {
   tickStudyClock();
   var s = sess();
@@ -8095,18 +8513,26 @@ function onSessionFinish(results) {
     var plan = UI.learnPlan;
     var todayLearned = plan.baseToday + offset + results.length;
     var hasNext = plan.idx + 1 < plan.groups.length;
-    var batchMap = {};
-    plan.batch.concat(results.map(function (r) { return r.word; })).forEach(function (w) { batchMap[w.id] = w; });
-    var batch = Object.keys(batchMap).map(function (k) { return batchMap[k]; });
-    var crossed20 = Math.floor(todayLearned / 20) > Math.floor((todayLearned - results.length) / 20);
-    if (crossed20 && settings().spellingEnabled && batch.length > 0) {
+    var tenWords = takeTenDictation();
+    if (tenWords) {
       plan.batch = [];
-      UI.spellCheckpoint = { words: batch, todayLearned: todayLearned, hasNext: hasNext, coinGain: coinGain };
+      UI.spellCheckpoint = { words: tenWords, todayLearned: todayLearned,
+        hasNext: hasNext, coinGain: coinGain, ten: true };
     } else {
-      plan.batch = crossed20 ? [] : batch;
       UI.settlement = { results: results, todayLearned: todayLearned, hasNext: hasNext, showMeaning: false, showList: false, coinGain: coinGain };
     }
     render();
+  } else if (mode === "learn") {
+    /* 不在学习计划里学满十个（生词本里先学掉等）也弹一次 */
+    var tenWords2 = takeTenDictation();
+    if (tenWords2) {
+      UI.spellCheckpoint = { words: tenWords2, todayLearned: todayNewDone(),
+        hasNext: false, coinGain: coinGain, ten: true };
+      render();
+    } else {
+      UI.doneResults = { results: results, mode: mode, coinGain: coinGain };
+      render();
+    }
   } else {
     UI.doneResults = { results: results, mode: mode, coinGain: coinGain };
     render();
@@ -8387,7 +8813,8 @@ function studyHTML() {
       icon("volume", 16) + "</button></p>";
     if (phase === "answer") {
       if (!s.tileMode) {
-        html += '<input id="spell-input" class="spell-input" aria-label="输入韩语拼写" value="' + esc(s.spellInput) +
+        html += '<input id="spell-input" class="spell-input" name="spell-q' + (s.spellKey || 0) +
+          '" data-spell-key="' + (s.spellKey || 0) + '" aria-label="输入韩语拼写" value="' + esc(s.spellInput) +
           '" placeholder="输入韩语拼写" lang="ko" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"' +
           (s.hwMode ? ' inputmode="none"' : "") + " />";
       } else {
@@ -8595,20 +9022,29 @@ function settleStatsHTML() {
 }
 function checkpointHTML() {
   var cp = UI.spellCheckpoint;
-  return '<div class="screen" role="dialog" aria-label="拼写练习" style="background:' + fogBg() + '">' +
+  var ten = !!cp.ten;
+  return '<div class="screen" role="dialog" aria-label="' +
+    (ten ? "恭喜您学习了十个单词，是否默写这十个单词" : "拼写练习") +
+    '" style="background:' + fogBg() + '">' +
     '<div class="animate-pop" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 1.5rem;text-align:center">' +
     '<p style="margin:0;font-size:3.75rem;font-weight:700;letter-spacing:.05em"><span style="text-decoration:underline;text-decoration-thickness:4px;text-underline-offset:8px">abc</span></p>' +
-    '<h2 style="margin:2rem 0 0;font-size:1.875rem;font-weight:700">拼写练习</h2>' +
-    '<p class="muted" style="margin:1rem 0 0;max-width:28rem;line-height:1.7">今日已学完 <strong style="color:var(--text)">' +
-    cp.todayLearned + '</strong> 个词。要拼写刚学的这 <strong style="color:var(--text)">' + cp.words.length +
-    "</strong> 个词吗？看释义、听发音，拼出韩语。</p>" + coinGainHTML(cp.coinGain) +
+    (ten
+      ? '<h2 style="margin:2rem 0 0;font-size:1.875rem;font-weight:700;line-height:1.5">恭喜您学习了十个单词</h2>' +
+        '<p class="muted" style="margin:1rem 0 0;max-width:28rem;line-height:1.7">是否默写这十个单词？' +
+        '看释义、听发音，把刚学的这十个词默出来，键盘和手写都能用。</p>'
+      : '<h2 style="margin:2rem 0 0;font-size:1.875rem;font-weight:700">拼写练习</h2>' +
+        '<p class="muted" style="margin:1rem 0 0;max-width:28rem;line-height:1.7">今日已学完 <strong style="color:var(--text)">' +
+        cp.todayLearned + '</strong> 个词。要拼写刚学的这 <strong style="color:var(--text)">' + cp.words.length +
+        "</strong> 个词吗？看释义、听发音，拼出韩语。</p>") + coinGainHTML(cp.coinGain) +
     '<p class="small muted" style="margin:.75rem 0 0">' +
-    (cp.hasNext ? "拼完或跳过后，继续学下一组" : "拼完或跳过后，今天的新词就学完了") + "</p></div>" +
+    (cp.hasNext ? "默完或稍后再说，继续学下一组" : "默完或稍后再说，今天的新词就学完了") + "</p></div>" +
     '<div style="padding:0 1.5rem;padding-bottom:calc(2.5rem + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))">' +
     '<div style="margin:0 auto;width:100%;max-width:28rem;display:flex;flex-direction:column;gap:.75rem">' +
-    '<button type="button" data-action="checkpoint-spell" style="width:100%;border-radius:999px;background:var(--accent);color:var(--on-accent);padding:1rem;font-size:1.125rem;font-weight:600">开始拼写' +
+    '<button type="button" data-action="checkpoint-spell" style="width:100%;border-radius:999px;background:var(--accent);color:var(--on-accent);padding:1rem;font-size:1.125rem;font-weight:600">' +
+    (ten ? "默写这十个单词" : "开始拼写") +
     '<span class="keychip" style="border-color:rgba(255,255,255,.4);background:rgba(255,255,255,.2);color:inherit">↵</span></button>' +
-    '<button type="button" data-action="checkpoint-skip" class="pill-glass" style="width:100%;border-radius:999px;padding:1rem;font-size:1.125rem;font-weight:500">跳过' +
+    '<button type="button" data-action="checkpoint-skip" class="pill-glass" style="width:100%;border-radius:999px;padding:1rem;font-size:1.125rem;font-weight:500">' +
+    (ten ? "稍后" : "跳过") +
     keyChip("Esc") + "</button></div></div></div>";
 }
 function settlementHTML() {
@@ -9829,9 +10265,23 @@ function handleAction(action, el) {
       if (UI.write) {
         syncWriteAnswersFromDOM();
         UI.write.showKb = !UI.write.showKb;
+        if (UI.write.showKb) { UI.write.hwMode = false; clearHW(); }
         render();
         var wInp = appEl.querySelector('.write-input[data-idx="' + UI.write.focusIdx + '"]');
         if (wInp && UI.write.showKb) wInp.focus();
+      }
+      break;
+    case "write-hw":
+      if (UI.write && UI.write.dir === "zhko" && !UI.write.graded) {
+        syncWriteAnswersFromDOM();
+        UI.write.hwMode = !UI.write.hwMode;
+        if (UI.write.hwMode) {
+          UI.write.showKb = false;
+          buildHWTemplates();
+          ensureHWChars(UI.write.items[UI.write.focusIdx].ko);
+        } else clearHW();
+        render();
+        if (UI.write.hwMode) scrollWriteRow(UI.write.focusIdx);
       }
       break;
     case "audio-review-lesson":
@@ -10132,13 +10582,30 @@ function handleAction(action, el) {
     case "toggle-hw": {
       var hwT = UI.dict || s;
       hwT.hwMode = !hwT.hwMode;
-      if (hwT.hwMode) buildHWTemplates();
+      if (hwT.hwMode) {
+        buildHWTemplates();
+        var hwCtx = hwContextNow();
+        ensureHWChars(hwCtx.word);
+      } else clearHW();
       render(); break;
     }
     case "hw-pick": {
       var hwCh = el.dataset.ch, hwCode = hwCh.charCodeAt(0);
+      if (UI.view === "write" && UI.write && UI.write.hwMode &&
+          UI.write.dir === "zhko" && !UI.write.graded) {
+        var wPickIdx = UI.write.focusIdx;
+        var wCur = UI.write.answers[wPickIdx] || "";
+        UI.write.answers[wPickIdx] =
+          (hwCh.length === 1 && hwCode >= 0x3131 && hwCode <= 0x3163)
+            ? hangulKeyInput(wCur, hwCh) : wCur + hwCh;
+        UI.write.confirmBlank = false;
+        clearHW();
+        render();
+        saveSessionSnapshotSoon();
+        break;
+      }
       var pickT = UI.dict || s;
-      pickT.spellInput = (hwCode >= 0x3131 && hwCode <= 0x3163)
+      pickT.spellInput = (hwCh.length === 1 && hwCode >= 0x3131 && hwCode <= 0x3163)
         ? hangulKeyInput(pickT.spellInput, hwCh) : pickT.spellInput + hwCh;
       clearHW();
       render();
@@ -10150,7 +10617,26 @@ function handleAction(action, el) {
       recognizeHW(); drawHW(); syncHWCands();
       break;
     case "hw-clear": clearHW(); drawHW(); syncHWCands(); break;
-    case "hw-back": { var backT = UI.dict || s; backT.spellInput = hangulBackspace(backT.spellInput); syncSpellInput(); break; }
+    case "hw-back": {
+      if (UI.view === "write" && UI.write && UI.write.hwMode && !UI.write.graded) {
+        var backIdx = UI.write.focusIdx;
+        UI.write.answers[backIdx] = hangulBackspace(UI.write.answers[backIdx] || "");
+        syncWriteInput(backIdx);
+        var hwLabel = document.getElementById("write-hw-label");
+        if (hwLabel) {
+          var hwW2 = UI.write.items[backIdx];
+          hwLabel.textContent = "手写第 " + (backIdx + 1) + " 题「" +
+            (hwW2 ? hwW2.meaning : "") + "」" +
+            (UI.write.answers[backIdx] ? "，已写：" + UI.write.answers[backIdx] : "") +
+            "（点默写纸上任意一题可换题）";
+        }
+        break;
+      }
+      var backT = UI.dict || s;
+      backT.spellInput = hangulBackspace(backT.spellInput);
+      syncSpellInput();
+      break;
+    }
     case "toggle-tile": s.tileMode = !s.tileMode; render(); break;
     case "tile-pick": s.built = s.built.concat([el.dataset.s]); render(); break;
     case "tile-remove": s.built = s.built.filter(function (_, i) { return i !== Number(el.dataset.i); }); render(); break;
@@ -10239,6 +10725,12 @@ function syncWriteInput(idx) {
     filled.textContent = "已填 " + writeFilledCount() + " / " + UI.write.items.length;
   }
 }
+function scrollWriteRow(idx) {
+  setTimeout(function () {
+    var row = appEl.querySelector('.write-row[data-row-idx="' + idx + '"]');
+    if (row) row.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, 60);
+}
 function refocusWriteInput() {
   if (!UI.write) return;
   var input = appEl.querySelector('.write-input[data-idx="' + UI.write.focusIdx + '"]');
@@ -10254,7 +10746,40 @@ function syncSpellInput() {
    交卷 / 放弃 / 存快照前先收一次，判的才是用户真正写下的内容 */
 function syncSpellInputFromDOM(target) {
   var input = document.getElementById("spell-input");
-  if (input && target) target.spellInput = input.value;
+  if (!input || !target) return;
+  /* 只收当前题输入框的实值：旧题输入框（key 对不上）的残留
+     值绝不能写回新题状态，这是复习默写串答的根源之一 */
+  if (input.dataset.spellKey &&
+      Number(input.dataset.spellKey) !== (target.spellKey || 0)) return;
+  target.spellInput = stripPrevAnswer(target, input.value, input);
+}
+/* 系统韩语键盘组合残留剥离：新题第一次输入时，若输入框里
+   先冒出上一题的完整答案（输入法把上一题组合文本提交进了
+   新框），把这段前缀剥掉，只留真正新打的内容。正常逐字
+   打字第一次事件只有一两个字母，不会误伤真答案。 */
+function stripPrevAnswer(target, value, inputEl) {
+  if (!target || !target.spellFresh) return value;
+  var prev = String(target.prevSpellAnswer || "").trim();
+  if (!prev || prev.length < 2) { target.spellFresh = false; return value; }
+  if (value === prev) {
+    if (inputEl) inputEl.value = "";
+    return "";
+  }
+  if (value.length > prev.length && value.indexOf(prev) === 0) {
+    var rest = value.slice(prev.length);
+    if (inputEl) inputEl.value = rest;
+    target.spellFresh = false;
+    return rest;
+  }
+  if (value) target.spellFresh = false;
+  return value;
+}
+function spellInputIsCurrent(el) {
+  var target = UI.dict || sess();
+  if (!target) return false;
+  if (el.dataset.spellKey &&
+      Number(el.dataset.spellKey) !== (target.spellKey || 0)) return false;
+  return true;
 }
 appEl.addEventListener("click", function (e) {
   if (Date.now() < suppressClickUntil) return;
@@ -10294,7 +10819,9 @@ appEl.addEventListener("input", function (e) {
       saveSessionSnapshotSoon();
     }
   } else if (e.target.id === "spell-input" && (UI.dict || sess())) {
-    (UI.dict || sess()).spellInput = e.target.value;
+    if (!spellInputIsCurrent(e.target)) return;
+    var spellT = UI.dict || sess();
+    spellT.spellInput = stripPrevAnswer(spellT, e.target.value, e.target);
     saveSessionSnapshotSoon();
   } else if (e.target.id === "comment-input") {
     /* 只存草稿不重渲染，免得打字时光标跳走；按钮状态直接改 DOM */
@@ -10331,7 +10858,9 @@ appEl.addEventListener("compositionend", function (e) {
   if (e.target.id === "spell-input") {
     spellComposing = false;
     var target = UI.dict || sess();
-    if (target) target.spellInput = e.target.value;
+    if (target && spellInputIsCurrent(e.target)) {
+      target.spellInput = stripPrevAnswer(target, e.target.value, e.target);
+    }
   } else if (e.target.classList && e.target.classList.contains("write-input") && UI.write) {
     spellComposing = false;
     var cIdx = Number(e.target.dataset.idx);
@@ -10392,7 +10921,18 @@ document.addEventListener("drop", function (e) {
 });
 appEl.addEventListener("focusin", function (e) {
   if (e.target.classList && e.target.classList.contains("write-input") && UI.write) {
-    UI.write.focusIdx = Number(e.target.dataset.idx) || 0;
+    var newFocusIdx = Number(e.target.dataset.idx) || 0;
+    var focusChanged = UI.write.focusIdx !== newFocusIdx;
+    UI.write.focusIdx = newFocusIdx;
+    if (UI.write.hwMode && focusChanged && !UI.write.graded) {
+      /* 手写换题：高亮、题目标签、手写上下文跟着换，笔迹清掉 */
+      syncWriteAnswersFromDOM();
+      clearHW();
+      ensureHWChars(UI.write.items[newFocusIdx].ko);
+      render();
+      scrollWriteRow(newFocusIdx);
+      return;
+    }
     if (UI.write.showKb) {
       var wEl = e.target;
       setTimeout(function () { wEl.scrollIntoView({ block: "center", behavior: "smooth" }); }, 60);

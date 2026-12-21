@@ -1211,3 +1211,12 @@ button.write-prompt{text-align:left;min-height:36px;padding:0;}
 .ar-mark{flex-shrink:0;min-height:44px;padding:.55rem .8rem;border-radius:999px;
   border:1px solid var(--border);background:transparent;color:var(--dim);font-size:.875rem;font-weight:600;}
 .ar-mark.on{background:var(--danger);border-color:var(--danger);color:#fff;}
+/* v1.32 手写多音节候选 + 默写手写 */
+.hw-cands{flex-wrap:wrap;}
+.hw-seg{flex:1 1 100%;font-size:.8125rem;color:var(--ink-soft);line-height:1.5;}
+.hw-cand.multi{flex:1 1 30%;font-size:1.15rem;letter-spacing:.04em;padding:0 .25rem;}
+.write-row.hw-target{background:var(--accent-soft);border-radius:.625rem;box-shadow:inset 0 0 0 1.5px var(--accent);}
+.write-hw-label{margin:.625rem 0 .5rem;text-align:center;font-size:.875rem;font-weight:600;color:var(--ink-soft);line-height:1.5;}
+.write-bar .hw-wrap{margin:0 auto;}
+.write-bar .hw-pad{height:min(190px,30dvh);min-height:150px;}
+.write-row{scroll-margin-top:4.5rem;}
